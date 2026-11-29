@@ -57,7 +57,13 @@ WEBHOOK_DEACTIVATION = "webhook_deactivation"
 WEBHOOK_DEVICE_EVENT = "device_event"
 WEBHOOK_TOPOLOGY_CHANGED = "topology_changed"
 CAMERA_CONNECTION_WEBHOOKS = frozenset(
-    {"NACamera-connection", "NOC-connection", "NDB-connection", "NPC-connection"},
+    {
+        "NACamera-connection",
+        "NOC-connection",
+        "NOC2-connection",
+        "NDB-connection",
+        "NPC-connection",
+    },
 )
 
 STATE_EVENT_TYPES = frozenset(

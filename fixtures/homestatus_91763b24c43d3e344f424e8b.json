@@ -136,6 +136,20 @@
           "wifi_state": "high"
         },
         {
+          "id": "12:34:56:10:c7:60",
+          "type": "NOC2",
+          "firmware_revision": 1002002,
+          "wifi_state": "full",
+          "wifi_strength": 48,
+          "sd_status": 4,
+          "alim_status": 2,
+          "siren_status": "no_sound",
+          "vpn_url": "https://prodvpn-eu-2.netatmo.net/restricted/10.255.123.45/555555555555/666666666666,,",
+          "is_local": true,
+          "floodlight": "off",
+          "monitoring": "on"
+        },
+        {
           "boiler_control": "onoff",
           "boiler_error": "water_pressure",
           "dhw_control": "none",

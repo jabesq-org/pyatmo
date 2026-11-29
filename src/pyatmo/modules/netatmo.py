@@ -97,6 +97,10 @@ class NOC(SirenMixin, FloodlightMixin, HLSCameraMixin, Camera):
     """Class to represent a Netatmo NOC."""
 
 
+class NOC2(SirenMixin, FloodlightMixin, WebRTCCameraMixin, Camera):
+    """Class to represent a Netatmo NOC2."""
+
+
 class NDB(WebRTCCameraMixin, Camera):
     """Class to represent a Netatmo NDB."""
 

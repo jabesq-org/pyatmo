@@ -80,6 +80,8 @@ def test_webhook_types_exported_from_package():
         ("disconnection", "disconnection", WebhookKind.LIFECYCLE),
         (None, "NPC-connection", WebhookKind.LIFECYCLE),
         (None, "NPC-disconnection", WebhookKind.LIFECYCLE),
+        (None, "NOC2-connection", WebhookKind.LIFECYCLE),
+        (None, "NOC2-disconnection", WebhookKind.LIFECYCLE),
         (None, "NACamera-disconnection", WebhookKind.LIFECYCLE),
         (None, "disconnection", WebhookKind.LIFECYCLE),
         ("something_new", "brand_new_push", WebhookKind.UNKNOWN),

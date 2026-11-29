@@ -36,7 +36,7 @@ async def test_async_home(async_home):
         DeviceType.NLPD,
     }
     assert len(async_home.rooms) == 9
-    assert len(async_home.modules) == 51
+    assert len(async_home.modules) == 52
     assert async_home.modules != room.modules
 
     module_id = "12:34:56:10:f1:66"

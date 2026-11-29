@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   
 ### Fixed
 
+- Drop NLDD (Legrand dimmer remote control) from the switch category. Its
+  module class is a remote control without `on`, so Home Assistant failed to
+  create a switch entity for it with `AttributeError: 'NLDD' object has no
+  attribute 'on'` (home-assistant/core#180076). A test now checks that every
+  switch, dimmer and shutter category type has the matching module mixin
 - Keep camera events across `/homestatus` updates, which omit them or report an
   empty list. Each status poll used to replace the events from the last
   `/getevents` update, so `NACamera.events` was almost always empty. Events are now

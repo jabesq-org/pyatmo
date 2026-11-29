@@ -195,7 +195,6 @@ DEVICE_CATEGORY_MAP: dict[DeviceType, DeviceCategory] = {
     DeviceType.NLUI: DeviceCategory.switch,
     DeviceType.NLUF: DeviceCategory.dimmer,
     DeviceType.NLPS: DeviceCategory.meter,
-    DeviceType.NLDD: DeviceCategory.switch,
     DeviceType.NLPT: DeviceCategory.switch,
     DeviceType.BNMS: DeviceCategory.shutter,
     DeviceType.BNAS: DeviceCategory.shutter,

@@ -3,8 +3,11 @@
 import json
 from unittest.mock import AsyncMock, patch
 
-from pyatmo import DeviceType
-from pyatmo.modules.device_types import DeviceCategory
+import pytest
+
+from pyatmo import DeviceType, modules
+from pyatmo.modules.device_types import DEVICE_CATEGORY_MAP, DeviceCategory
+from pyatmo.modules.module import DimmableMixin, ShutterMixin, SwitchMixin
 from tests.common import MockResponse, load_fixture
 
 
@@ -157,3 +160,28 @@ async def test_async_switch_NLIS_reachable_again_after_bridge_error(
     assert home.modules[bridge_id].reachable is True
     assert home.modules[parent_id].reachable is True
     assert [home.modules[gang_id].reachable for gang_id in gang_ids] == [True, True]
+
+
+@pytest.mark.parametrize(
+    ("category", "mixin"),
+    [
+        (DeviceCategory.switch, SwitchMixin),
+        (DeviceCategory.dimmer, DimmableMixin),
+        (DeviceCategory.shutter, ShutterMixin),
+    ],
+)
+def test_device_category_matches_module_class(category, mixin):
+    """A device type in a category has the attributes that category needs.
+
+    Home Assistant creates a switch, light or cover entity from the category
+    and reads `on`, `brightness` or `current_position` from the module, so a
+    remote control listed as a switch (NLDD) failed with AttributeError
+    (home-assistant/core#180076).
+    """
+    mismatched = [
+        device_type
+        for device_type, device_category in DEVICE_CATEGORY_MAP.items()
+        if device_category == category
+        and not issubclass(getattr(modules, device_type.value), mixin)
+    ]
+    assert mismatched == []

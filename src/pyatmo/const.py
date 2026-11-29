@@ -67,6 +67,7 @@ ALL_SCOPES: list[str] = [
     "access_doorbell",  # Netatmo Smart Video Doorbell
     "access_presence",  # Netatmo Smart Outdoor Camera
     "access_camerapro",  # Netatmo Indoor Camera Advance
+    "access_cameraextnoc2",  # Netatmo Outdoor Camera ORIGINAL
     "read_bubendorff",  # Bubbendorf shutters
     "read_bfi",  # BTicino IP
     "read_boreal",  # Green'UP Home Charging Station
@@ -83,6 +84,7 @@ ALL_SCOPES: list[str] = [
     "read_station",  # Netatmo weather station
     "read_thermostat",  # Netatmo climate products
     "read_camerapro",  # Netatmo Indoor Camera Advance
+    "read_cameraextnoc2",  # Netatmo Outdoor Camera ORIGINAL
     "write_bubendorff",  # Bubbendorf shutters
     "write_bfi",  # BTicino IP
     "write_camera",  # Netatmo camera products
@@ -93,6 +95,7 @@ ALL_SCOPES: list[str] = [
     "write_smarther",  # Smarther products
     "write_thermostat",  # Netatmo climate products
     "write_camerapro",  # Netatmo Indoor Camera Advance
+    "write_cameraextnoc2",  # Netatmo Outdoor Camera ORIGINAL
 ]
 
 EVENTS = "events"

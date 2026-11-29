@@ -195,6 +195,13 @@
             "use_pincode": false
           },
           {
+            "id": "12:34:56:10:c7:60",
+            "type": "NOC2",
+            "name": "Backyard",
+            "setup_date": 1700000000,
+            "reachable": true
+          },
+          {
             "id": "12:34:56:20:f5:44",
             "type": "OTH",
             "name": "Modulating Relay",

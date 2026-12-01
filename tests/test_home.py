@@ -36,7 +36,7 @@ async def test_async_home(async_home):
         DeviceType.NLPD,
     }
     assert len(async_home.rooms) == 9
-    assert len(async_home.modules) == 51
+    assert len(async_home.modules) == 52
     assert async_home.modules != room.modules
 
     module_id = "12:34:56:10:f1:66"
@@ -253,6 +253,42 @@ async def test_home_event_update(async_account):
     assert events[0].event_type == "outdoor"
     assert events[0].video_id == "11111111-2222-3333-4444-b42f0fc4cfad"
     assert events[1].event_type == "connection"
+
+
+async def test_home_events_survive_status_update(async_account):
+    """A /homestatus update carries no events and must not wipe stored ones."""
+    home_id = "91763b24c43d3e344f424e8b"
+    module_id = "12:34:56:10:b9:0e"
+    await async_account.async_update_events(home_id=home_id)
+    await async_account.async_update_status(home_id)
+    home = async_account.homes[home_id]
+
+    assert len(home.events) == 8
+    assert len(home.modules[module_id].events) == 5
+
+
+async def test_home_events_survive_empty_events_in_status(async_account):
+    """Some homes report events: [] in /homestatus; that must not wipe events."""
+    home_id = "91763b24c43d3e344f424e8b"
+    module_id = "12:34:56:10:b9:0e"
+    await async_account.async_update_events(home_id=home_id)
+    home = async_account.homes[home_id]
+    await home.update({"home": {"id": home_id, "events": []}})
+
+    assert len(home.events) == 8
+    assert len(home.modules[module_id].events) == 5
+
+
+async def test_home_status_update_syncs_stored_events_to_camera(async_account):
+    """A camera without its events gets the stored ones on the next update."""
+    home_id = "91763b24c43d3e344f424e8b"
+    module_id = "12:34:56:10:b9:0e"
+    await async_account.async_update_events(home_id=home_id)
+    home = async_account.homes[home_id]
+    home.modules[module_id].events = []
+    await async_account.async_update_status(home_id)
+
+    assert len(home.modules[module_id].events) == 5
 
 
 async def test_async_home_module_error_code(async_account):

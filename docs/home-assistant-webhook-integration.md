@@ -5,7 +5,8 @@ integration.
 
 Both halves of this document are **verified against source**: the pyatmo contract was measured
 against the implementation, and the Home Assistant details were read from
-`homeassistant/components/netatmo/` (HA `b955e776e78`, which pins `pyatmo==9.5.0`).
+`homeassistant/components/netatmo/` at HA `b955e776e78` (which pinned `pyatmo==9.5.0` at the
+time); file and line references below are to that revision.
 
 ---
 
@@ -51,7 +52,9 @@ from pyatmo import LifecycleStatus, WebhookEvent, WebhookKind, WebhookResult
 result: WebhookResult = await data_handler.account.process_webhook(payload)
 ```
 
-Requires a `pyatmo` bump — the manifest currently pins `9.5.0`.
+`process_webhook` is available from `pyatmo` 9.8.0; webhook registration and listing through
+`webhooks/v1` and `account.last_webhook_at` (§9) from 9.9.0. The HA revision this guide was read
+against pinned `9.5.0`, so adopting this needs a manifest bump to 9.8.0, or 9.9.0 for §9.
 
 ### `WebhookResult`
 
@@ -62,27 +65,32 @@ Requires a `pyatmo` bump — the manifest currently pins `9.5.0`.
 | `push_type` | `str \| None` | |
 | `kind` | `WebhookKind` | Routing category |
 | `touched_ids` | `list[str]` | Ids the merge actually wrote (empty if nothing changed) |
-| `events` | `list[WebhookEvent]` | Only for `kind is EVENT`; currently 0 or 1 entry |
-| `needs_refresh` | `bool` | pyatmo could not merge — refetch to learn the new state |
+| `events` | `list[WebhookEvent]` | Built for every `kind`: one per event the payload carries. A `person` push yields one per entry of `persons`, or a single generic event with `person_id=None` when `persons` is missing, empty or unusable. A `device_event` with modules yields one per module, **even when no event type is present** (`event_type=None`). Empty only when the payload carries no module and no event type |
+| `refresh_scope` | `frozenset[RefreshScope]` | Which poll to run: `TOPOLOGY`, `STATUS`, both, or empty |
+| `needs_refresh` | `bool` (property) | `bool(refresh_scope)` — pyatmo asks for a reconciling poll. That can mean it could not merge, **or** that it merged and the change has effects the payload cannot carry (`therm_mode`). It is not a failure flag |
 | `lifecycle` | `LifecycleStatus \| None` | Only for `kind is LIFECYCLE` |
 
 ### `WebhookKind` → action
 
 Matrix produced by running each payload shape, not read off the code:
 
-| `kind` | Trigger | `needs_refresh` | `events` | Your action |
-|---|---|---|---|---|
-| `STATE` | `set_point`, `cancel_set_point`, `therm_mode`, `on`, `off`, `light_mode` | `False` | 0 | Model already merged — notify subscribers |
-| `EVENT` | 36 types (`person`, `movement`, `smoke`, `siren_sounding`, …) | `False` | 1 | Fire the bus event; no model change |
-| `TOPOLOGY_DIRTY` | `schedule` | **`True`** | 0 | `async_force_update(...)` |
-| `LIFECYCLE` | `webhook_activation`, `webhook_deactivation`, `*-connection` | see below | 0 | Track webhook state; force update on reconnect |
-| `UNKNOWN` | anything unrecognised or malformed | `False` | 0 | Debug-log and drop |
+| `kind` | Trigger | `needs_refresh` | Your action |
+|---|---|---|---|
+| `STATE` | `set_point`, `cancel_set_point`, `setpoint_event`, `therm_mode`, `on`, `off`, `light_mode`; a `device_event` push with modules or a known energy event type | `therm_mode`: **always `STATUS`**, even though the merge succeeded. Others: `False`, unless the payload names a home, room or module that is not loaded (`TOPOLOGY`) — **but for rooms, `on`/`off` and `light_mode` only when nothing in the payload could be merged**; a payload mixing a loaded and an unloaded entity returns an empty scope | Model merged, with exceptions: camera modules in a `device_event` are skipped (no merge, no refresh). Notify subscribers **and** run any poll `refresh_scope` asks for |
+| `EVENT` | 34 types (`person`, `movement`, `smoke`, `siren_sounding`, …); an unrecognised `device_event` type | `False` | Fire the bus event; no model change |
+| `TOPOLOGY_DIRTY` | `schedule` (`TOPOLOGY` + `STATUS`), `topology_changed` push (`TOPOLOGY`) | **`True`** | `async_force_update(...)` |
+| `LIFECYCLE` | `webhook_activation`, `webhook_deactivation`, `*-connection`, `*-disconnection`, and the bare `connection` / `disconnection` event types | see below | Track webhook state; force update on reconnect |
+| `UNKNOWN` | anything unrecognised or malformed | `False` | Debug-log and drop |
 
 | `push_type` | `lifecycle` | `needs_refresh` |
 |---|---|---|
 | `webhook_activation` | `ACTIVATION` | `False` |
 | `webhook_deactivation` | `DEACTIVATION` | `False` |
-| `NACamera-connection`, `NOC-connection`, `NDB-connection` | `CONNECTION` | **`True`** |
+| `NACamera-connection`, `NOC-connection`, `NOC2-connection`, `NDB-connection`, `NPC-connection` | `CONNECTION` | **`True`** (`STATUS`) |
+| `*-disconnection` | `DISCONNECTION` | `False` |
+
+The bare `connection` and `disconnection` **event types** (with no matching `push_type`) are
+LIFECYCLE too, and follow the same rows: connection requests `STATUS`, disconnection does not.
 
 This maps **1:1 onto `NetatmoDataHandler.handle_event`** (`coordinator.py:235`), which already sets
 `self._webhook = True/False` on activation/deactivation and calls `async_force_update(ACCOUNT)` for
@@ -90,15 +98,17 @@ This maps **1:1 onto `NetatmoDataHandler.handle_event`** (`coordinator.py:235`),
 
 ### `WebhookEvent`
 
-`event_type`, `push_type`, `home_id`, `module_id`, `camera_id`, `device_id`, `person_ids`, `sub_type`,
-`snapshot_url`, `message`, `raw`.
+`event_type`, `push_type`, `home_id`, `module_id`, `camera_id`, `device_id`, `room_id`, `mode`,
+`boiler_status`, `person_id`, `person_name`, `is_known`, `face_url`, `sub_type`, `snapshot_url`,
+`vignette_url`, `event_id`, `message`, `raw`.
 
-Every scalar is `str | None` and guaranteed to be a string or `None` — a wrongly-typed value from
-Netatmo is coerced to `None` rather than passed through. `person_ids` contains only strings. `raw` is
-the original payload dict **by reference**, as an escape hatch for unmodelled fields.
+Every scalar is `str | None` except `boiler_status` and `is_known` (`bool | None`), and is
+guaranteed to have that type or be `None` — a wrongly-typed value from Netatmo is coerced to `None`
+rather than passed through. A `person` push yields one event per person, or one generic event with `person_id=None` when `persons` is missing, empty or unusable. `raw` is the original
+payload dict **by reference**, as an escape hatch for unmodelled fields.
 
-`WebhookEvent` and `WebhookResult` are `frozen=True` but **not hashable** (`person_ids`, `raw`,
-`touched_ids`, `events` are mutable, so `hash()` raises `TypeError`). Compare by value; never use them
+`WebhookEvent` and `WebhookResult` are `frozen=True` but **not hashable** (`raw`, `touched_ids`,
+`events` are mutable, so `hash()` raises `TypeError`). Compare by value; never use them
 as dict keys or set members.
 
 ---
@@ -108,8 +118,10 @@ as dict keys or set members.
 Netatmo deactivates an endpoint that does not respond promptly.
 
 The current handler already respects this — dispatcher sends are synchronous callbacks and it awaits
-no network I/O. **Keep it that way.** `process_webhook` is safe here: it performs no I/O and never
-suspends, enforced upstream by `test_process_webhook_never_suspends`, so it cannot silently regress.
+no network I/O. **Keep it that way.** `process_webhook` is safe here: it performs no network I/O.
+The only `await` inside it is the `device_event` module merge, which skips cameras precisely because
+their `update()` does network I/O; `test_process_webhook_never_suspends` pins that an ordinary
+event payload completes without suspending.
 
 Do **not**, before returning:
 
@@ -126,7 +138,7 @@ queue (`coordinator.py:229`). It does not perform I/O.
 ## 3. Suggested handler shape
 
 ```python
-from pyatmo import LifecycleStatus, WebhookKind
+from pyatmo import LifecycleStatus, RefreshScope, WebhookKind
 
 from .coordinator import ACCOUNT, HOME
 
@@ -163,11 +175,19 @@ async def async_handle_webhook(
         for event in result.events:
             async_send_event(data_handler, event, data)
 
-    if result.needs_refresh:
-        data_handler.async_force_update(ACCOUNT)
-    elif result.touched_ids and result.home_id:
-        # pyatmo merged into the model; make entities re-derive from it.
+    # pyatmo merged into the model; make entities re-derive from it. Do this
+    # even when a poll is also requested, e.g. `therm_mode` merges and asks
+    # for STATUS.
+    if result.touched_ids and result.home_id:
         data_handler.notify_home_subscribers(result.home_id)  # new helper
+
+    # Dispatch on the scope instead of always forcing ACCOUNT. Adapt the
+    # publisher names to your handler: TOPOLOGY re-reads the home topology
+    # (/homesdata), STATUS re-reads the home state (/homestatus).
+    if RefreshScope.TOPOLOGY in result.refresh_scope:
+        data_handler.async_force_update(ACCOUNT)
+    if RefreshScope.STATUS in result.refresh_scope and result.home_id:
+        data_handler.async_force_update(f"{HOME}-{result.home_id}")
 ```
 
 Two small helpers on `NetatmoDataHandler`:
@@ -260,7 +280,7 @@ entity, or when every value was rejected. The **namespace depends on `event_type
 
 | `event_type` | ids are |
 |---|---|
-| `set_point`, `cancel_set_point` | room ids |
+| `set_point`, `cancel_set_point`, `setpoint_event` | room ids |
 | `therm_mode` | the home id |
 | `on`, `off`, `light_mode` | module ids |
 | any `EVENT` kind | module / camera / device ids |
@@ -286,18 +306,20 @@ An empty `touched_ids` with `kind is STATE` is normal, not an error.
 - **Duplicated constants.** `CAMERA_CONNECTION_WEBHOOKS` (`const.py:214`) and the `EVENT_TYPE_*` /
   `WEBHOOK_*` families now exist upstream. Importing from pyatmo removes the risk of the two lists
   drifting when Netatmo adds a push type.
-- **Classification logic.** pyatmo's `classify()` covers 6 STATE types, 36 EVENT types, `schedule`,
-  and the three `*-connection` push types, so the per-platform `push_type`/`event_type` matching can
-  be replaced by a `kind` check.
+- **Classification logic.** pyatmo's `classify()` covers 7 STATE types, 34 EVENT types, `schedule`,
+  the five `*-connection` push types and `*-disconnection`, so the per-platform
+  `push_type`/`event_type` matching can be replaced by a `kind` check.
 
 ## 8. Gotchas
 
 - **`camera_id` vs `device_id`.** pyatmo resolves a camera as `camera_id or device_id`. Real payloads
   have them equal; do not rely on both being present. Note `camera.py:152` already returns early when
   `camera_id` is missing — pyatmo behaves the same way, yielding empty `touched_ids`.
-- **`connection` is LIFECYCLE, `disconnection` is EVENT.** A reconnect sets `needs_refresh=True`
-  because state may have changed while the camera was away; a disconnection is a plain event. The
-  asymmetry is intentional and matches what `handle_event` does today.
+- **`connection` and `disconnection` are both LIFECYCLE, but only one refreshes.** A reconnect
+  (`CONNECTION`) marks the camera reachable and sets `needs_refresh=True` (`STATUS`) because state
+  may have changed while the camera was away; a disconnection (`DISCONNECTION`) marks it
+  unreachable and needs no refresh. The asymmetry is intentional and matches what `handle_event`
+  does today, which force-updates only on `CAMERA_CONNECTION_WEBHOOKS`.
 - **`UNKNOWN` is not a failure.** Netatmo adds push types; unrecognised ones surface as `UNKNOWN` so
   the integration keeps working. Debug-log, do not warn per push.
 - **Malformed input never raises.** A wrongly-typed scalar is treated as absent and logged at pyatmo's
@@ -316,14 +338,22 @@ API. A suspended endpoint still accepts `addwebhook` with a `200` and still appe
 registration list, so neither registration success nor a listing proves anything is delivered.
 
 **Registration is deduplicated on the URL value, not on the call** — measured against a live
-account on 2026-08-14 and since confirmed by Netatmo support, who state that calling
-`addwebhook` for an already registered URL does not trigger another activation:
+account on 2026-08-14 through the legacy `api/addwebhook` / `api/dropwebhook`, and since
+confirmed by Netatmo support, who state that calling `addwebhook` for an already registered URL
+does not trigger another activation:
 
-| call | result |
+| call (legacy `api/*`) | result |
 |---|---|
 | `addwebhook` with the URL already registered | `{"status":"ok"}`, no activation push |
 | `addwebhook` with a **different** URL | registration replaced silently, `webhook_activation` follows, no `dropwebhook` involved |
 | `dropwebhook` then `addwebhook` | `webhook_activation` follows |
+
+pyatmo no longer calls those endpoints; it registers through `webhooks/v1` (see below), where a
+`POST` while a webhook is registered was measured to answer `409` (`WH009`) rather than replace
+silently. `async_addwebhook` handles that `409` by deleting and re-posting, so registering a
+different URL goes through that path. Re-posting the **same** URL on `webhooks/v1` also returns
+`409` (measured on 2026-12-01), unlike the legacy endpoint above, so `async_addwebhook` deletes
+and re-registers it as well.
 
 **An activation is not prompt.** One measured run took ~31 s; Netatmo state that activations
 currently still go through their **legacy delivery system** and were delayed by one to two
@@ -361,26 +391,46 @@ as proving registration and not delivery.
 
 ### The `webhooks/v1` endpoints
 
-They exist alongside the legacy `api/addwebhook` and `api/dropwebhook`, and were measured on
-2026-08-15:
+They exist alongside the legacy `api/addwebhook` and `api/dropwebhook`, and since 9.9.0 are the
+only webhook endpoints pyatmo calls. They were measured on 2026-08-15:
 
 | call | result |
 |---|---|
 | `GET webhooks/v1/` | `200`, `{"status", "time_server", "body": [{"url": …}]}` — entries carry **only a url, no id** |
 | `POST webhooks/v1` with `{"url": …}` | `200` |
 | `POST webhooks/v1` with one already registered | `409`, `{"code":"WH009","message":"webhook limit reached for this application"}` |
+| `POST webhooks/v1` with the **same** URL again | `409`, same body (measured 2026-12-01) |
+| `POST webhooks/v1` with a **different** URL | `409`, same body; the incumbent stays registered (measured 2026-12-01) |
 | `DELETE webhooks/v1`, no body | `200`, the application's webhook is cleared |
 
-The limit is **one webhook per application**, which is what the `409` means.
+The limit is **one webhook per application**, which is what the `409` means. A `POST` never
+replaces: it is refused, whatever the URL, until the incumbent is deleted.
 
 Netatmo state that the webhook management endpoints **work for both delivery systems**: how a
-webhook is registered says nothing about which system delivers it. pyatmo therefore deliberately
-keeps writing through the legacy `api/addwebhook` / `api/dropwebhook` and only *reads* through
-`GET webhooks/v1/`. Writing through v1 would mean delete-then-post, because of the
-one-webhook limit — opening a window with no registration at all — and would buy no delivery
-benefit in exchange.
+webhook is registered says nothing about which system delivers it.
+
+pyatmo reads and writes through `webhooks/v1` only. `auth.async_addwebhook(url)` sends
+`POST webhooks/v1`; on a `409` (`WH009`, the one-webhook limit) it sends `DELETE webhooks/v1` to
+clear the incumbent and posts **once** more, surfacing a second conflict rather than retrying.
+The delete is triggered by **any** `409` status, not only `WH009`, so an unrelated conflict also
+removes the incumbent. That replace path briefly leaves the application with no registration at
+all. If the retry is refused it stays without one, but if the retry's response is lost or times
+out the registration state is **unknown** — Netatmo may have accepted it — so call
+`async_list_webhooks()` before retrying. The sequence is not serialized: two clients sharing one
+application that register different URLs concurrently can have one client's conflict-recovery
+`DELETE` remove the URL the other just registered, while the other returns success. Serialize
+registration across such clients. `auth.async_dropwebhook()` sends `DELETE webhooks/v1`, and
+`auth.async_list_webhooks()` sends `GET webhooks/v1`.
+
+**Open caveat:** it is not known whether `webhooks/v1` is provisioned for older Netatmo
+applications. There is deliberately **no fallback** to the legacy endpoints; an `ApiError` with
+status `403` or `404` whose message names `webhooks/v1` would be the signal that an application
+lacks it.
 
 ### Failure shapes worth recognising
+
+The `addwebhook` observations below carry the legacy `{"error":{"code":…}}` shape and were taken
+through `api/addwebhook`; whether `webhooks/v1` answers the same cases the same way is unconfirmed.
 
 **`addwebhook` validates the host at registration time.** A URL whose host does not resolve is
 rejected with `400` and `{"error":{"code":21,"message":"Invalid url parameter"}}`. An
@@ -399,7 +449,10 @@ as an `ApiError` carrying a status and `code is None`.
 
 **Space registration calls out.** Four `addwebhook` calls in quick succession returned
 `{"error":{"code":27,"message":"Service temporarily unavailable"}}`, which looks like a
-per-endpoint rate limit rather than a real outage.
+per-endpoint rate limit rather than a real outage. Four rapid `POST webhooks/v1` calls made
+while a webhook was already registered (measured 2026-12-01) did not return code 27, so the
+throttling was not reproduced on that endpoint. Whether a rapid *first* registration still
+provokes it is not measured.
 
 ## 10. Homes that cannot be polled
 

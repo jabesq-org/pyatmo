@@ -74,6 +74,7 @@ without a PR and the process breaks silently when they are. Keep them as follows
 | `master` pull-request rule, allowed merge methods | `merge` only | The merge button can then offer nothing but "Create a merge commit". |
 | `development` pull-request rule, allowed merge methods | `merge`, `squash` | Feature PRs are squashed; mergebacks need `merge`. A ruleset cannot tell the two apart, which is why the drift check below exists. |
 | Allow auto-merge | On | `release-publish.yml` runs `gh pr merge --auto --merge`; without it a human picks the method and tends to get the default, squash. |
+| Default merge commit message | Pull request title | The drift check's "release in flight" grace rule matches the subject `Release vX.Y.Z (#N)` (or GitHub's default `Merge pull request #N from …/release/vX.Y.Z`), and a title makes a mistaken squash self-explanatory. |
 | Allow rebase merging | Off | No step of this process wants it, and it breaks ancestry like a squash. |
 
 Two workflows guard the rest:

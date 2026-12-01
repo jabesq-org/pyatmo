@@ -36,10 +36,10 @@ jobs:
             echo "::error::PRs into master must come from ${THIS_REPO}, not ${HEAD_REPO}. Target development instead."
             exit 1
           fi
-          case "${HEAD_REF}" in
-            release/v*) echo "OK: ${HEAD_REF}" ;;
-            *)
-              echo "::error::PRs into master must come from a release/v* branch (got '${HEAD_REF}'). Target development instead; releases reach master only through Release · prepare."
-              exit 1
-              ;;
-          esac
+          # Strict on purpose: release-publish.yml derives the tag from the
+          # branch name, so anything but a plain X.Y.Z must be refused here.
+          if [[ ! "${HEAD_REF}" =~ ^release/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::PRs into master must come from a release/vX.Y.Z branch (got '${HEAD_REF}'). Target development instead; releases reach master only through Release · prepare."
+            exit 1
+          fi
+          echo "OK: ${HEAD_REF}"

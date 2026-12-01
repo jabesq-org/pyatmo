@@ -50,26 +50,39 @@ jobs:
           master_sha="$(git rev-parse origin/master)"
           echo "master_sha=${master_sha}" >> "$GITHUB_OUTPUT"
 
-          if python3 scripts/release.py --check-ancestry origin/master origin/development; then
-            echo "status=ok" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          # Call git directly: release.py prints an ::error:: annotation for the
+          # "not an ancestor" case, which would mark every in-flight release red.
+          # Exit code 1 means "not an ancestor"; anything else is a git failure.
+          set +e
+          git merge-base --is-ancestor origin/master origin/development
+          rc=$?
+          set -e
+          case "${rc}" in
+            0) echo "status=ok" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            1) ;;
+            *) echo "::error::git merge-base failed (exit ${rc})"; exit "${rc}" ;;
+          esac
 
           # A release in flight is not drift. Right after a release PR merges,
           # master is ahead of development until the mergeback lands.
           #  1. the mergeback PR is open and points at master's head, or
           #  2. master's head is a release merge from the last few hours and
           #     Release · publish has not opened the mergeback yet.
-          open_mergeback="$(gh pr list --base development --state open \
-            --json headRefName,headRefOid \
-            --jq "[.[] | select(.headRefName | startswith(\"mergeback/v\"))
+          # Same-repo PRs only: a fork cannot be allowed to hide drift by
+          # naming a branch mergeback/v*.
+          open_mergeback="$(gh pr list --base development --state open --limit 200 \
+            --json headRefName,headRefOid,isCrossRepository \
+            --jq "[.[] | select(.isCrossRepository | not)
+                        | select(.headRefName | startswith(\"mergeback/v\"))
                         | select(.headRefOid == \"${master_sha}\")] | length")"
           subject="$(git log -1 --format=%s origin/master)"
           age="$(( $(date +%s) - $(git log -1 --format=%ct origin/master) ))"
           if [ "${open_mergeback}" -gt 0 ]; then
             echo "::notice::Mergeback PR for the current master is open; release in flight."
             echo "status=inflight" >> "$GITHUB_OUTPUT"
-          elif [[ "${subject}" == Release\ v* ]] && [ "${age}" -lt 10800 ]; then
+          elif { [[ "${subject}" == Release\ v* ]] \
+                 || [[ "${subject}" == "Merge pull request #"*"/release/v"* ]]; } \
+               && [ "${age}" -lt 10800 ]; then
             echo "::notice::master head is a release merge from the last 3 hours; waiting for the mergeback PR."
             echo "status=inflight" >> "$GITHUB_OUTPUT"
           else
@@ -111,7 +124,9 @@ jobs:
         if: steps.check.outputs.status == 'ok'
         run: |
           set -euo pipefail
-          for number in $(gh issue list --label "${LABEL}" --state open --json number --jq '.[].number'); do
+          # Assign first: a failure inside `for ... in $(...)` would be masked.
+          numbers="$(gh issue list --label "${LABEL}" --state open --json number --jq '.[].number')"
+          for number in ${numbers}; do
             gh issue close "${number}" --comment "The ancestry check passes again."
           done
 

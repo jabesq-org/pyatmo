@@ -50,44 +50,23 @@ jobs:
           master_sha="$(git rev-parse origin/master)"
           echo "master_sha=${master_sha}" >> "$GITHUB_OUTPUT"
 
-          # Call git directly: release.py prints an ::error:: annotation for the
-          # "not an ancestor" case, which would mark every in-flight release red.
+          # Call git directly so the "not an ancestor" case is reported once,
+          # by the steps below, rather than also as release.py's annotation.
           # Exit code 1 means "not an ancestor"; anything else is a git failure.
           set +e
           git merge-base --is-ancestor origin/master origin/development
           rc=$?
           set -e
+          # No grace period: master only moves by Release · publish
+          # fast-forwarding it to a commit already on development, so it is an
+          # ancestor of development at every moment, including mid-release.
           case "${rc}" in
             0) echo "status=ok" >> "$GITHUB_OUTPUT"; exit 0 ;;
             1) ;;
             *) echo "::error::git merge-base failed (exit ${rc})"; exit "${rc}" ;;
           esac
 
-          # A release in flight is not drift. Right after a release PR merges,
-          # master is ahead of development until the mergeback lands.
-          #  1. the mergeback PR is open and points at master's head, or
-          #  2. master's head is a release merge from the last few hours and
-          #     Release · publish has not opened the mergeback yet.
-          # Same-repo PRs only: a fork cannot be allowed to hide drift by
-          # naming a branch mergeback/v*.
-          open_mergeback="$(gh pr list --base development --state open --limit 200 \
-            --json headRefName,headRefOid,isCrossRepository \
-            --jq "[.[] | select(.isCrossRepository | not)
-                        | select(.headRefName | startswith(\"mergeback/v\"))
-                        | select(.headRefOid == \"${master_sha}\")] | length")"
-          subject="$(git log -1 --format=%s origin/master)"
-          age="$(( $(date +%s) - $(git log -1 --format=%ct origin/master) ))"
-          if [ "${open_mergeback}" -gt 0 ]; then
-            echo "::notice::Mergeback PR for the current master is open; release in flight."
-            echo "status=inflight" >> "$GITHUB_OUTPUT"
-          elif { [[ "${subject}" == Release\ v* ]] \
-                 || [[ "${subject}" == "Merge pull request #"*"/release/v"* ]]; } \
-               && [ "${age}" -lt 10800 ]; then
-            echo "::notice::master head is a release merge from the last 3 hours; waiting for the mergeback PR."
-            echo "status=inflight" >> "$GITHUB_OUTPUT"
-          else
-            echo "status=drift" >> "$GITHUB_OUTPUT"
-          fi
+          echo "status=drift" >> "$GITHUB_OUTPUT"
 
       - name: Open or update the drift issue
         if: steps.check.outputs.status == 'drift'
@@ -100,13 +79,14 @@ jobs:
             --description "master is not an ancestor of development" 2>/dev/null || true
           body="$(cat <<EOF2
           \`master\` (\`${MASTER_SHA}\`) is not an ancestor of \`development\`.
-          A commit reached \`master\` without coming back, or a mergeback was
-          squashed or rebased. **Release · prepare will refuse to run** until this
-          is fixed.
+          A commit reached \`master\` without going through \`development\` (a
+          direct push or a PR merged into \`master\`). **Release · publish cannot
+          fast-forward \`master\`** until this is fixed, and Release · prepare
+          refuses to run.
 
-          Fix: merge \`master\` into \`development\` through a PR, using
-          **Create a merge commit**. See \`docs/release-process.md\`,
-          "Recovering from drift".
+          Fix: see \`docs/release-process.md\`, "Recovering from drift" --
+          either bring the stray commit into \`development\` with a merge commit,
+          or reset \`master\` to the last release tag.
 
           Detected by ${RUN_URL}. This issue closes itself once the check passes.
           EOF2

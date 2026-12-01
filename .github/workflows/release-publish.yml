@@ -1,18 +1,28 @@
 name: Release · publish
 
-# When a release PR (head branch `release/v*`) is merged into `master`, tag the
-# merge commit and create a GitHub Release with the CHANGELOG notes. The tag push
-# triggers `publish-to-pypi.yml`. Finally, open a mergeback PR into `development`
-# so the release commit and the reset `[unreleased]` scaffold return there.
+# When a release PR (same-repo head branch `release/vX.Y.Z`) is merged into
+# `development`, release the commit it produced (R, the PR's merge_commit_sha):
+#   1. wait for the 'Python package' workflow on R and require it to succeed,
+#   2. fast-forward `master` to R and push the annotated tag vX.Y.Z on R, in
+#      one atomic push (the tag push triggers `publish-to-pypi.yml`),
+#   3. create the GitHub Release with the CHANGELOG notes.
+# Everything keys off R, never development's moving head, so a re-run releases
+# the same commit and PRs that land later are never tagged. Every step is
+# idempotent: re-run the workflow after any failure. See
+# docs/release-process.md.
 
 on:
   pull_request:
     types:
       - closed
+    branches:
+      - development
 
 permissions:
+  # Push master and the tag (through RELEASE_TOKEN), create the GitHub Release.
   contents: write
-  pull-requests: write
+  # Read the 'Python package' workflow runs for R.
+  actions: read
 
 # Share the release lock with release-prepare and never cancel a publish midway.
 concurrency:
@@ -21,45 +31,160 @@ concurrency:
 
 jobs:
   publish:
-    name: Tag and release
+    name: Fast-forward master, tag and release
     if: >-
       github.event.pull_request.merged == true &&
-      github.event.pull_request.base.ref == 'master' &&
+      github.event.pull_request.base.ref == 'development' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       startsWith(github.event.pull_request.head.ref, 'release/v')
     runs-on: ubuntu-latest
+    # Bounds the whole job; the CI wait below has its own, shorter deadline.
+    timeout-minutes: 40
+    env:
+      RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: master
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
           fetch-depth: 0
           # PAT so the tag push below triggers publish-to-pypi.yml. Pushes made
           # with the default GITHUB_TOKEN do not trigger other workflows.
           token: ${{ secrets.RELEASE_TOKEN }}
 
-      - name: Resolve version from branch name
+      - name: Resolve version and release commit
         id: version
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
         run: |
           set -euo pipefail
           version="${HEAD_REF#release/v}"
-          # The tag is derived from the branch name; refuse anything but X.Y.Z
-          # in case master-guard is bypassed.
+          # The tag is derived from the branch name; refuse anything but X.Y.Z.
           if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::bad release branch name: ${HEAD_REF}"
             exit 1
           fi
+          if [[ ! "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected merge_commit_sha: '${RELEASE_SHA}'"
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD)" != "${RELEASE_SHA}" ]; then
+            echo "::error::checkout is not at the release commit ${RELEASE_SHA}"
+            exit 1
+          fi
+          echo "Releasing v${version} from ${RELEASE_SHA}"
           echo "version=${version}" >> "$GITHUB_OUTPUT"
 
-      - name: Create and push tag
+      - name: Wait for CI on the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The release PR's CI ran on the branch, not on R: if development moved
+          # since Release · prepare, R contains commits that branch never saw.
+          # The push of R to development starts a 'Python package' run for R;
+          # wait for it. Key off the workflow file name, as release-prepare.yml
+          # does, so renaming a job cannot narrow the gate.
+          deadline=$(( $(date +%s) + 20 * 60 ))
+          while :; do
+            if state="$(gh run list \
+                --workflow pythonpackage.yml --commit "${RELEASE_SHA}" --event push \
+                --json headSha,status,conclusion --limit 20 \
+                --jq "[.[] | select(.headSha == \"${RELEASE_SHA}\")] | first
+                      | if . == null then \"missing\"
+                        elif .status != \"completed\" then \"pending\"
+                        elif .conclusion == \"success\" then \"success\"
+                        else \"failed:\" + .conclusion end")"; then
+              :
+            else
+              # A transient API error must not end the release; the deadline
+              # still bounds the loop.
+              state="unknown (gh run list failed)"
+            fi
+            echo "CI status for ${RELEASE_SHA}: ${state}"
+            case "${state}" in
+              success)
+                break
+                ;;
+              failed:*)
+                echo "::error::'Python package' did not succeed on ${RELEASE_SHA} (${state#failed:}); refusing to release. Fix CI, re-run it for this commit, then re-run this workflow."
+                exit 1
+                ;;
+            esac
+            if [ "$(date +%s)" -ge "${deadline}" ]; then
+              echo "::error::'Python package' on ${RELEASE_SHA} did not complete within 20 minutes (last status: ${state}). Re-run this workflow once it has passed."
+              exit 1
+            fi
+            sleep 30
+          done
+
+      - name: Fast-forward master and push the tag
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
+          tag="v${VERSION}"
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
-          git tag -a "v${VERSION}" -m "Release v${VERSION}"
-          git push origin "v${VERSION}"
+
+          # Spell the refspec out: see the note in release-prepare.yml.
+          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
+          master_sha="$(git rev-parse origin/master)"
+
+          refspecs=()
+
+          # master: fast-forward to R, unless it is already there.
+          set +e
+          git merge-base --is-ancestor "${RELEASE_SHA}" origin/master
+          rc=$?
+          set -e
+          case "${rc}" in
+            0)
+              # master == R (a re-run after a successful push) or master is
+              # already past R (a re-run after a later release). Never rewind.
+              echo "master (${master_sha}) already contains ${RELEASE_SHA}; not pushing master"
+              ;;
+            1)
+              if ! python3 scripts/release.py --check-ancestry origin/master "${RELEASE_SHA}"; then
+                echo "::error::master (${master_sha}) is not an ancestor of the release commit ${RELEASE_SHA}, so it cannot be fast-forwarded. Something reached master without going through development (a direct push?). See docs/release-process.md, 'Recovering from drift', then re-run this workflow."
+                exit 1
+              fi
+              refspecs+=("${RELEASE_SHA}:refs/heads/master")
+              ;;
+            *)
+              echo "::error::git merge-base failed (exit ${rc})"
+              exit "${rc}"
+              ;;
+          esac
+
+          # Tag: create it on R, unless it already points there. Ask the remote,
+          # not the local clone: the remote is what the atomic push races with.
+          remote_tags="$(git ls-remote --tags origin)"
+          tag_object="$(awk -v ref="refs/tags/${tag}" '$2 == ref { print $1 }' <<<"${remote_tags}")"
+          tag_commit="$(awk -v ref="refs/tags/${tag}^{}" '$2 == ref { print $1 }' <<<"${remote_tags}")"
+          # A lightweight tag has no peeled ^{} line; the object is the commit.
+          tag_commit="${tag_commit:-${tag_object}}"
+          if [ -z "${tag_object}" ]; then
+            git tag -a "${tag}" -m "Release ${tag}" "${RELEASE_SHA}"
+            refspecs+=("refs/tags/${tag}:refs/tags/${tag}")
+          elif [ "${tag_commit}" = "${RELEASE_SHA}" ]; then
+            echo "${tag} already points at ${RELEASE_SHA}; not pushing the tag"
+          else
+            echo "::error::${tag} already exists on ${tag_commit}, not on the release commit ${RELEASE_SHA}. Refusing to move a published tag. Release a new version instead; see docs/release-process.md."
+            exit 1
+          fi
+
+          if [ "${#refspecs[@]}" -eq 0 ]; then
+            echo "master and ${tag} are already in place"
+            exit 0
+          fi
+          # Atomic: master and the tag move together or not at all, so a failure
+          # never leaves a tag (and a PyPI upload) without master, or the reverse.
+          # No --force: the server rejects a master update that is not a
+          # fast-forward (someone pushed in between) and a tag that already
+          # exists. Needs RELEASE_TOKEN's identity to bypass the master and v*
+          # tag rulesets.
+          git push --atomic origin "${refspecs[@]}"
 
       - name: Extract release notes
         env:
@@ -67,39 +192,9 @@ jobs:
         run: python3 scripts/release.py --notes "${VERSION}" > notes.md
 
       - name: Create GitHub Release
+        # Updates the release instead of failing when a re-run finds it.
         uses: softprops/action-gh-release@v3
         with:
           tag_name: v${{ steps.version.outputs.version }}
           name: Release v${{ steps.version.outputs.version }}
           body_path: notes.md
-
-      - name: Open mergeback PR into development
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_TOKEN }}
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          branch="mergeback/v${VERSION}"
-          git switch -c "${branch}" master
-          git push --force-with-lease origin "${branch}"
-          body="$(cat <<'EOF'
-          Return the release commit and the reset `[unreleased]` scaffold to development.
-
-          **Pick "Create a merge commit" from the merge dropdown -- not "Squash and
-          merge", not "Rebase and merge".** Either of those leaves `master` off
-          `development`'s history, which makes the next release PR conflict in
-          `CHANGELOG.md` and makes `setuptools_scm` version development builds from a
-          stale tag. `release-prepare.yml` refuses to cut a release while that is true.
-          EOF
-          )"
-          url="$(gh pr create \
-            --base development \
-            --head "${branch}" \
-            --title "Mergeback v${VERSION} (merge commit only)" \
-            --body "${body}")"
-          # --merge pins the method to a merge commit server-side and --auto waits
-          # for the required approval, so no human picks a merge method. Needs
-          # "Allow auto-merge" enabled on the repository; if it is off the PR stays
-          # open and must be merged manually AS A MERGE COMMIT.
-          gh pr merge "${url}" --auto --merge \
-            || echo "::warning::auto-merge unavailable; merge ${url} manually as a merge commit"

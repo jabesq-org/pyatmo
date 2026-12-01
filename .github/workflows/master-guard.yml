@@ -1,13 +1,15 @@
 name: Master guard
 
-# `master` only ever receives release merges. A PR from any other branch (a
-# contributor retargeting a feature PR, a fork) leaves a commit on `master` that
-# never reaches `development`, and the next release then fails its ancestry
-# check. Rulesets cannot filter on a PR's head branch, so this check does it.
+# Nothing is ever merged into `master` through a PR. Release · publish
+# (release-publish.yml) fast-forwards it to a released commit that is already on
+# `development`. A PR into `master` -- a contributor retargeting a feature PR, a
+# fork, an old-style release PR -- would leave a commit on `master` that is not
+# on `development`, and the next release could then no longer fast-forward it.
 #
-# The job name below is what the `master` ruleset requires. Do not rename it
-# without updating the ruleset, and see docs/release-process.md before making
-# it required: the workflow has to exist on `master` first.
+# The `master` ruleset ("Restrict updates") already stops a merge by anyone but
+# the bypass actor; this check makes the mistake visible on the PR itself. The
+# job name is kept from the previous version of this guard so a ruleset that
+# requires `master-pr-source` keeps working.
 
 on:
   pull_request:
@@ -23,23 +25,7 @@ jobs:
     name: master-pr-source
     runs-on: ubuntu-latest
     steps:
-      - name: Only release branches of this repository may target master
-        env:
-          HEAD_REF: ${{ github.head_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          THIS_REPO: ${{ github.repository }}
+      - name: No PR may target master
         run: |
-          set -euo pipefail
-          # The repository check rejects a fork branch that merely happens to
-          # be called release/...
-          if [ "${HEAD_REPO}" != "${THIS_REPO}" ]; then
-            echo "::error::PRs into master must come from ${THIS_REPO}, not ${HEAD_REPO}. Target development instead."
-            exit 1
-          fi
-          # Strict on purpose: release-publish.yml derives the tag from the
-          # branch name, so anything but a plain X.Y.Z must be refused here.
-          if [[ ! "${HEAD_REF}" =~ ^release/v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::PRs into master must come from a release/vX.Y.Z branch (got '${HEAD_REF}'). Target development instead; releases reach master only through Release · prepare."
-            exit 1
-          fi
-          echo "OK: ${HEAD_REF}"
+          echo "::error::master is updated by Release · publish only. Target development instead; see docs/release-process.md."
+          exit 1

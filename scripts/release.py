@@ -292,22 +292,22 @@ def _cmd_notes(args: argparse.Namespace) -> int:
 def _cmd_check_ancestry(args: argparse.Namespace) -> int:
     """Fail unless ANCESTOR is reachable from DESCENDANT.
 
-    Guards a release against a squashed mergeback. A squash leaves ``master``
-    unreachable from ``development``, which pins the release PR's merge base
-    before the previous release: both sides then insert a section at the same
-    ``[unreleased]`` anchor and ``CHANGELOG.md`` conflicts every time. It also
-    strands the release tags, so setuptools_scm versions development builds from
-    a stale tag.
+    Release · publish fast-forwards ``master`` to the release commit on
+    ``development``, which is only possible while ``master`` is an ancestor of
+    it. That holds by construction unless something reached ``master`` without
+    going through ``development`` (a direct push). It also keeps the release
+    tags reachable from ``development``, so setuptools_scm versions development
+    builds from the latest release.
     """
     ancestor, descendant = args.check_ancestry
     if is_ancestor(ancestor, descendant):
         print(f"{ancestor} is an ancestor of {descendant}")
         return 0
     return _fail(
-        f"{ancestor} is not an ancestor of {descendant}. The last mergeback was "
-        f"squashed or rebased, or {ancestor} has commits that never came back. Merge "
-        f"{ancestor} into {descendant} with a real merge commit (not a squash or "
-        f"rebase) before releasing. See docs/release-process.md for recovery steps."
+        f"{ancestor} is not an ancestor of {descendant}, so {ancestor} cannot be "
+        f"fast-forwarded to {descendant}: {ancestor} has commits that "
+        f"{descendant} does not contain (for example a direct push to master). "
+        f"See docs/release-process.md for recovery steps."
     )
 
 
@@ -334,7 +334,10 @@ def main(argv: list[str] | None = None) -> int:
         "--check-ancestry",
         nargs=2,
         metavar=("ANCESTOR", "DESCENDANT"),
-        help="exit non-zero unless ANCESTOR is reachable from DESCENDANT",
+        help=(
+            "exit non-zero unless ANCESTOR is reachable from DESCENDANT, i.e. "
+            "ANCESTOR can be fast-forwarded to DESCENDANT"
+        ),
     )
     parser.add_argument(
         "--dry-run",

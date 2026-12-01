@@ -1,8 +1,10 @@
 name: Release · prepare
 
-# Manually cut a release: finalize the CHANGELOG for the next version and open a
-# release PR from `development` into the protected `master` branch. Merging that
-# PR triggers `release-publish.yml` (tag + GitHub Release + mergeback).
+# Manually cut a release: finalize the CHANGELOG for the next version on a
+# `release/vX.Y.Z` branch and open a release PR into `development`. Squash-merging
+# that PR triggers `release-publish.yml`, which fast-forwards `master` to the
+# merged commit, tags it and creates the GitHub Release. See
+# docs/release-process.md.
 
 on:
   workflow_dispatch:
@@ -39,19 +41,16 @@ jobs:
       - name: Ensure master is an ancestor of development
         run: |
           set -euo pipefail
-          # A squashed mergeback leaves master unreachable from development. That
-          # pins this PR's merge base before the previous release, so both sides
-          # insert a section at the same [unreleased] anchor and CHANGELOG.md
-          # conflicts every time. It also strands the release tags, so
-          # setuptools_scm versions development builds from a stale tag.
+          # master only ever moves by Release · publish fast-forwarding it to a
+          # commit on development, so this holds by construction. It can only
+          # fail after someone pushed to master directly; catch that here rather
+          # than after the release PR is merged, when Release · publish would
+          # refuse to fast-forward.
           #
-          # checkout above uses fetch-depth: 0, which already fetches every
-          # branch; the explicit fetch keeps this step correct on its own. The
-          # refspec is spelled out because a bare `git fetch origin master` only
-          # updates refs/remotes/origin/master opportunistically, when a
-          # configured remote.origin.fetch happens to match -- otherwise it
-          # writes FETCH_HEAD alone and the check below dies on an unresolvable
-          # ref, blocking the release for the wrong reason.
+          # The refspec is spelled out because a bare `git fetch origin master`
+          # only updates refs/remotes/origin/master when a configured
+          # remote.origin.fetch happens to match -- otherwise it writes
+          # FETCH_HEAD alone and the check dies on an unresolvable ref.
           git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
           python3 scripts/release.py --check-ancestry origin/master HEAD
 
@@ -87,9 +86,11 @@ jobs:
 
       - name: Finalize CHANGELOG
         id: finalize
-        run: uv run python scripts/release.py --bump "${{ inputs.bump }}"
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: uv run python scripts/release.py --bump "${BUMP}"
 
-      - name: Open release PR
+      - name: Open or update the release PR
         env:
           # PAT so the PR is created without requiring the "Allow GitHub Actions
           # to create and approve pull requests" repo setting.
@@ -105,14 +106,29 @@ jobs:
           git commit -am "chore(release): v${VERSION}"
           git push --force-with-lease origin "${branch}"
           instructions="$(cat <<'EOF'
-          **Merge this PR with "Create a merge commit"** -- not "Squash and merge",
-          not "Rebase and merge" -- so `master` stays reachable from `development`
-          for the mergeback that follows.
+          **Merge this PR with "Squash and merge".** Merging it releases: Release ·
+          publish then waits for CI on the merged commit, fast-forwards `master` to
+          it, tags it and creates the GitHub Release. Everything on `development`
+          at merge time ships, so if more PRs landed after this one was opened,
+          move their changelog entries into the release section (or close this PR
+          and re-run Release · prepare).
           EOF
           )"
           printf -v body '%s\n\n%s' "${instructions}" "${NOTES}"
-          gh pr create \
-            --base master \
-            --head "${branch}" \
-            --title "Release v${VERSION}" \
-            --body "${body}"
+          title="Release v${VERSION}"
+          # A re-run for the same version finds the PR from the first run still
+          # open; `gh pr create` would fail on it, so update it instead. Same-repo
+          # PRs only: never edit a fork's PR that happens to use this branch name.
+          existing="$(gh pr list --base development --head "${branch}" --state open \
+            --json number,isCrossRepository \
+            --jq '[.[] | select(.isCrossRepository | not)] | .[0].number // empty')"
+          if [ -n "${existing}" ]; then
+            echo "Updating existing release PR #${existing}"
+            gh pr edit "${existing}" --title "${title}" --body "${body}"
+          else
+            gh pr create \
+              --base development \
+              --head "${branch}" \
+              --title "${title}" \
+              --body "${body}"
+          fi

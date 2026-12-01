@@ -280,7 +280,7 @@ class TestIsAncestor:
         assert release.is_ancestor("side", "main") is True
 
     def test_squashed_merge_does_not_make_branch_an_ancestor(self, git_repo):
-        """The actual bug: a squashed mergeback strands the merged branch."""
+        """A squash strands the merged branch (what broke the old mergeback)."""
         git_repo.run("switch", "-c", "side")
         git_repo.commit("side.txt", "side\n")
         git_repo.run("switch", "main")
@@ -349,7 +349,7 @@ class TestCheckAncestryCommand:
         captured = capsys.readouterr()
         assert captured.out == ""
         assert "::error::side is not an ancestor of main" in captured.err
-        assert "Merge side into main" in captured.err
+        assert "side cannot be fast-forwarded to main" in captured.err
         assert "See docs/release-process.md for recovery steps." in captured.err
 
     @pytest.mark.usefixtures("git_repo")

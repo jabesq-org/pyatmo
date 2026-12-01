@@ -40,7 +40,16 @@ jobs:
         id: version
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
-        run: echo "version=${HEAD_REF#release/v}" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          version="${HEAD_REF#release/v}"
+          # The tag is derived from the branch name; refuse anything but X.Y.Z
+          # in case master-guard is bypassed.
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::bad release branch name: ${HEAD_REF}"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
 
       - name: Create and push tag
         env:
@@ -53,7 +62,9 @@ jobs:
           git push origin "v${VERSION}"
 
       - name: Extract release notes
-        run: python3 scripts/release.py --notes "${{ steps.version.outputs.version }}" > notes.md
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: python3 scripts/release.py --notes "${VERSION}" > notes.md
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
@@ -84,7 +95,7 @@ jobs:
           url="$(gh pr create \
             --base development \
             --head "${branch}" \
-            --title "Mergeback v${VERSION}" \
+            --title "Mergeback v${VERSION} (merge commit only)" \
             --body "${body}")"
           # --merge pins the method to a merge commit server-side and --auto waits
           # for the required approval, so no human picks a merge method. Needs

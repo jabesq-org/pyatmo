@@ -1,0 +1,137 @@
+name: Release · drift check
+
+# Reports the moment `master` stops being an ancestor of `development`, instead
+# of weeks later when Release · prepare refuses to run. See
+# docs/release-process.md ("Recovering from drift").
+#
+# Deliberately NOT a pull_request workflow and never a required check: it must
+# not be able to block feature PRs, and it is kept out of pythonpackage.yml so
+# it cannot affect the 'Python package' gate Release · prepare reads.
+
+on:
+  push:
+    branches:
+      - development
+      - master
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: release-drift
+  cancel-in-progress: true
+
+jobs:
+  master-ancestry:
+    name: master-ancestry
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      LABEL: release-drift
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: development
+          fetch-depth: 0
+
+      - name: Check that master is an ancestor of development
+        id: check
+        run: |
+          set -euo pipefail
+          # Spell the refspecs out: see the note in release-prepare.yml.
+          git fetch --no-tags origin \
+            '+refs/heads/master:refs/remotes/origin/master' \
+            '+refs/heads/development:refs/remotes/origin/development'
+          master_sha="$(git rev-parse origin/master)"
+          echo "master_sha=${master_sha}" >> "$GITHUB_OUTPUT"
+
+          # Call git directly: release.py prints an ::error:: annotation for the
+          # "not an ancestor" case, which would mark every in-flight release red.
+          # Exit code 1 means "not an ancestor"; anything else is a git failure.
+          set +e
+          git merge-base --is-ancestor origin/master origin/development
+          rc=$?
+          set -e
+          case "${rc}" in
+            0) echo "status=ok" >> "$GITHUB_OUTPUT"; exit 0 ;;
+            1) ;;
+            *) echo "::error::git merge-base failed (exit ${rc})"; exit "${rc}" ;;
+          esac
+
+          # A release in flight is not drift. Right after a release PR merges,
+          # master is ahead of development until the mergeback lands.
+          #  1. the mergeback PR is open and points at master's head, or
+          #  2. master's head is a release merge from the last few hours and
+          #     Release · publish has not opened the mergeback yet.
+          # Same-repo PRs only: a fork cannot be allowed to hide drift by
+          # naming a branch mergeback/v*.
+          open_mergeback="$(gh pr list --base development --state open --limit 200 \
+            --json headRefName,headRefOid,isCrossRepository \
+            --jq "[.[] | select(.isCrossRepository | not)
+                        | select(.headRefName | startswith(\"mergeback/v\"))
+                        | select(.headRefOid == \"${master_sha}\")] | length")"
+          subject="$(git log -1 --format=%s origin/master)"
+          age="$(( $(date +%s) - $(git log -1 --format=%ct origin/master) ))"
+          if [ "${open_mergeback}" -gt 0 ]; then
+            echo "::notice::Mergeback PR for the current master is open; release in flight."
+            echo "status=inflight" >> "$GITHUB_OUTPUT"
+          elif { [[ "${subject}" == Release\ v* ]] \
+                 || [[ "${subject}" == "Merge pull request #"*"/release/v"* ]]; } \
+               && [ "${age}" -lt 10800 ]; then
+            echo "::notice::master head is a release merge from the last 3 hours; waiting for the mergeback PR."
+            echo "status=inflight" >> "$GITHUB_OUTPUT"
+          else
+            echo "status=drift" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Open or update the drift issue
+        if: steps.check.outputs.status == 'drift'
+        env:
+          MASTER_SHA: ${{ steps.check.outputs.master_sha }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create "${LABEL}" --color B60205 \
+            --description "master is not an ancestor of development" 2>/dev/null || true
+          body="$(cat <<EOF2
+          \`master\` (\`${MASTER_SHA}\`) is not an ancestor of \`development\`.
+          A commit reached \`master\` without coming back, or a mergeback was
+          squashed or rebased. **Release · prepare will refuse to run** until this
+          is fixed.
+
+          Fix: merge \`master\` into \`development\` through a PR, using
+          **Create a merge commit**. See \`docs/release-process.md\`,
+          "Recovering from drift".
+
+          Detected by ${RUN_URL}. This issue closes itself once the check passes.
+          EOF2
+          )"
+          number="$(gh issue list --label "${LABEL}" --state open --json number --jq '.[0].number // empty')"
+          if [ -z "${number}" ]; then
+            gh issue create --title "master is not an ancestor of development" \
+              --label "${LABEL}" --body "${body}"
+          else
+            # Edit in place: a repeat comment on every push would be noise.
+            gh issue edit "${number}" --body "${body}"
+          fi
+
+      - name: Close the drift issue once resolved
+        if: steps.check.outputs.status == 'ok'
+        run: |
+          set -euo pipefail
+          # Assign first: a failure inside `for ... in $(...)` would be masked.
+          numbers="$(gh issue list --label "${LABEL}" --state open --json number --jq '.[].number')"
+          for number in ${numbers}; do
+            gh issue close "${number}" --comment "The ancestry check passes again."
+          done
+
+      - name: Fail on drift
+        if: steps.check.outputs.status == 'drift'
+        run: |
+          echo "::error::master is not an ancestor of development. See docs/release-process.md."
+          exit 1

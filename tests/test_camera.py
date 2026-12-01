@@ -126,6 +126,25 @@ async def test_async_NOC(async_home):
         )
 
 
+async def test_async_NOC2(async_home):
+    """Test Netatmo Outdoor Camera ORIGINAL module."""
+    module_id = "12:34:56:10:c7:60"
+    assert module_id in async_home.modules
+    module = async_home.modules[module_id]
+    await module.async_update_camera_urls()
+    assert module.device_type == DeviceType.NOC2
+    assert module.device_category == DeviceCategory.camera
+    assert module.monitoring is True
+    assert module.alim_status == 2
+    assert module.is_local
+    assert module.local_url is None
+    vpn_url = "https://prodvpn-eu-2.netatmo.net/restricted/10.255.123.45/555555555555/666666666666,,"
+    assert module.vpn_url == vpn_url
+    assert module.camera_url == module.vpn_url
+    assert module.floodlight == "off"
+    assert module.siren_status == "no_sound"
+
+
 async def test_async_camera_monitoring(async_home):
     """Test basic camera monitoring functionality."""
     module_id = "12:34:56:10:b9:0e"
@@ -288,6 +307,7 @@ async def test_async_camera_siren_missing_status(async_home):
         ("12:34:56:00:f1:62", DeviceType.NACamera, True),
         ("12:34:56:10:b9:0e", DeviceType.NOC, True),
         ("12:34:56:00:f1:63", DeviceType.NPC, False),
+        ("12:34:56:10:c7:60", DeviceType.NOC2, False),
     ],
 )
 async def test_async_live_snapshot(
@@ -321,18 +341,36 @@ async def test_async_live_snapshot(
 
 
 @pytest.mark.parametrize(
-    ("response_fixture", "exception"),
+    ("module_id", "device_type", "response_fixture", "exception"),
     [
-        ("webrtc_offer_ok.json", does_not_raise()),
-        ("webrtc_offer_unreachable.json", pytest.raises(ApiError)),
+        ("12:34:56:00:f1:63", DeviceType.NPC, "webrtc_offer_ok.json", does_not_raise()),
+        (
+            "12:34:56:00:f1:63",
+            DeviceType.NPC,
+            "webrtc_offer_unreachable.json",
+            pytest.raises(ApiError),
+        ),
+        (
+            "12:34:56:10:c7:60",
+            DeviceType.NOC2,
+            "webrtc_offer_ok.json",
+            does_not_raise(),
+        ),
+        (
+            "12:34:56:10:c7:60",
+            DeviceType.NOC2,
+            "webrtc_offer_unreachable.json",
+            pytest.raises(ApiError),
+        ),
     ],
 )
-async def test_async_webrtc_stream_start(async_home, response_fixture, exception):
+async def test_async_webrtc_stream_start(
+    async_home, module_id, device_type, response_fixture, exception
+):
     """Test starting a WebRTC stream."""
-    module_id = "12:34:56:00:f1:63"
     assert module_id in async_home.modules
     module = async_home.modules[module_id]
-    assert module.device_type == DeviceType.NPC
+    assert module.device_type == device_type
 
     async with await anyio.open_file(
         f"fixtures/{response_fixture}",
@@ -368,18 +406,41 @@ async def test_async_webrtc_stream_start(async_home, response_fixture, exception
 
 
 @pytest.mark.parametrize(
-    ("response_fixture", "exception"),
+    ("module_id", "device_type", "response_fixture", "exception"),
     [
-        ("webrtc_terminate_ok.json", does_not_raise()),
-        ("webrtc_terminate_no_session.json", pytest.raises(ApiError)),
+        (
+            "12:34:56:00:f1:63",
+            DeviceType.NPC,
+            "webrtc_terminate_ok.json",
+            does_not_raise(),
+        ),
+        (
+            "12:34:56:00:f1:63",
+            DeviceType.NPC,
+            "webrtc_terminate_no_session.json",
+            pytest.raises(ApiError),
+        ),
+        (
+            "12:34:56:10:c7:60",
+            DeviceType.NOC2,
+            "webrtc_terminate_ok.json",
+            does_not_raise(),
+        ),
+        (
+            "12:34:56:10:c7:60",
+            DeviceType.NOC2,
+            "webrtc_terminate_no_session.json",
+            pytest.raises(ApiError),
+        ),
     ],
 )
-async def test_async_webrtc_stream_stop(async_home, response_fixture, exception):
+async def test_async_webrtc_stream_stop(
+    async_home, module_id, device_type, response_fixture, exception
+):
     """Test stopping a WebRTC stream."""
-    module_id = "12:34:56:00:f1:63"
     assert module_id in async_home.modules
     module = async_home.modules[module_id]
-    assert module.device_type == DeviceType.NPC
+    assert module.device_type == device_type
 
     async with await anyio.open_file(
         f"fixtures/{response_fixture}",

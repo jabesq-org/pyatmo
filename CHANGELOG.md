@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Fixed
+
+- Treat the `webhook_deletion` push Netatmo sends when it removes a webhook as a
+  lifecycle deactivation instead of an unknown payload
+
 ## [9.9.2] - 2026-12-01
 
 ### Added
@@ -14,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `NRV.motor_position`: the radiator valve's raw motor position from
   `motor_data_event` webhooks (not reported by `/homestatus`). It was dropped
   because only covers with `current_position` received the value
-  
+
 ### Fixed
 
 - Drop NLDD (Legrand dimmer remote control) from the switch category. Its

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Treat the `webhook_deletion` push Netatmo sends when it removes a webhook as a
+  lifecycle deactivation instead of an unknown payload
 - Merge `home_event_changed` webhooks that carry `event_type` and `home` under
   `extra_params` instead of at the top level; they were reported as unknown
 

@@ -79,13 +79,14 @@ Matrix produced by running each payload shape, not read off the code:
 | `STATE` | `set_point`, `cancel_set_point`, `setpoint_event`, `therm_mode`, `on`, `off`, `light_mode`; a `device_event` push with modules or a known energy event type | `therm_mode`: **always `STATUS`**, even though the merge succeeded. Others: `False`, unless the payload names a home, room or module that is not loaded (`TOPOLOGY`) — **but for rooms, `on`/`off` and `light_mode` only when nothing in the payload could be merged**; a payload mixing a loaded and an unloaded entity returns an empty scope | Model merged, with exceptions: camera modules in a `device_event` are skipped (no merge, no refresh). Notify subscribers **and** run any poll `refresh_scope` asks for |
 | `EVENT` | 34 types (`person`, `movement`, `smoke`, `siren_sounding`, …); an unrecognised `device_event` type | `False` | Fire the bus event; no model change |
 | `TOPOLOGY_DIRTY` | `schedule` (`TOPOLOGY` + `STATUS`), `topology_changed` push (`TOPOLOGY`) | **`True`** | `async_force_update(...)` |
-| `LIFECYCLE` | `webhook_activation`, `webhook_deactivation`, `*-connection`, `*-disconnection`, and the bare `connection` / `disconnection` event types | see below | Track webhook state; force update on reconnect |
+| `LIFECYCLE` | `webhook_activation`, `webhook_deactivation`, `webhook_deletion`, `*-connection`, `*-disconnection`, and the bare `connection` / `disconnection` event types | see below | Track webhook state; force update on reconnect |
 | `UNKNOWN` | anything unrecognised or malformed | `False` | Debug-log and drop |
 
 | `push_type` | `lifecycle` | `needs_refresh` |
 |---|---|---|
 | `webhook_activation` | `ACTIVATION` | `False` |
 | `webhook_deactivation` | `DEACTIVATION` | `False` |
+| `webhook_deletion` | `DEACTIVATION` | `False` |
 | `NACamera-connection`, `NOC-connection`, `NOC2-connection`, `NDB-connection`, `NPC-connection` | `CONNECTION` | **`True`** (`STATUS`) |
 | `*-disconnection` | `DISCONNECTION` | `False` |
 

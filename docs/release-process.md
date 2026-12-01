@@ -26,7 +26,10 @@ published by hand, and nothing is ever merged into `master` through a PR:
 1. Land everything you want in the release on `development`, each PR adding its
    entry under `## [unreleased]` in `CHANGELOG.md`.
 2. Run the **Release · prepare** workflow from the Actions tab, choosing
-   `patch`, `minor`, or `major`.
+   `patch`, `minor`, or `major`. In *Use workflow from*, select
+   **`development`**. It is the default branch, so it is preselected, but a
+   dispatch runs the workflow file of the branch you pick: picking `master`
+   would run the copy of the workflow that is on `master`.
 
    It refuses to proceed unless the `Python package` workflow is green on the
    `development` head (and, as a sanity check, unless `master` is an ancestor of
@@ -39,15 +42,36 @@ published by hand, and nothing is ever merged into `master` through a PR:
 3. Review the release PR and merge it with **Squash and merge**. Merging *is*
    the release decision.
 4. **Release · publish** then runs automatically on the merged commit `R` (the
-   PR's `merge_commit_sha`, never `development`'s later head):
-   1. waits up to 20 minutes for the `Python package` run on `R` and refuses to
-      continue unless it succeeded;
-   2. checks that `master` is an ancestor of `R`;
-   3. pushes, **atomically**, `master` fast-forwarded to `R` and the annotated
+   PR's `merge_commit_sha`, never `development`'s later head). It only treats a
+   merged PR as a release when its head branch is `release/vX.Y.Z` in this
+   repository **and** its title is exactly `Release vX.Y.Z`, as Release ·
+   prepare creates it. Its `verify` job:
+   1. waits up to 20 minutes for the `Python package` run on `R` (the push run
+      on `development`) and refuses to continue unless it succeeded;
+   2. extracts the `## [X.Y.Z]` section of `CHANGELOG.md` at `R` and refuses to
+      continue if it is missing or empty.
+
+   Then its `push` job:
+   1. checks that `master` is an ancestor of `R` (or, on a re-run, that
+      `master` already contains `R` and is still an ancestor of `development`);
+   2. pushes, **atomically**, `master` fast-forwarded to `R` and the annotated
       tag `vX.Y.Z` on `R`;
-   4. creates the GitHub Release from the changelog section.
+   3. creates the GitHub Release from the changelog section.
 
    The tag push triggers **Publish 📦 to PyPI** (`publish-to-pypi.yml`).
+
+   **Credential isolation.** `verify` runs code from `R`
+   (`scripts/release.py`), so it gets no write credential: its checkout does not
+   persist a token, and it runs on its own runner. A step's code can outlive the
+   step and rewrite git config for the steps after it, so `RELEASE_TOKEN` is not
+   merely kept out of those steps but out of the job. `push` executes no
+   repository code; it re-derives the version and `R` from the event, does its
+   own git checks, and only takes the release notes from `verify`.
+   `RELEASE_TOKEN` exists only in the environment of its push step, which hands
+   it to that one `git push` through the environment (never on a command line
+   or in `.git/config`). The GitHub Release is created with the default
+   `GITHUB_TOKEN`: no workflow listens for the release event, so it need not
+   trigger anything.
 
 If more PRs landed on `development` after the release PR was opened, they are in
 `R` and ship with the release — the release PR's own CI never saw them, which is
@@ -87,7 +111,7 @@ without a PR. Keep them as follows.
 | `master` ruleset: *Restrict updates* (plus *Restrict deletions*, *Block force pushes*) | On, with a **dedicated bypass actor** | Only Release · publish may move `master`. A non-fast-forward push is rejected by git itself, since the workflow never forces. |
 | Tag ruleset for `refs/tags/v*`: restrict creation, update and deletion | On, same bypass actor | Only Release · publish may create release tags, and a published tag never moves. |
 | Bypass actor | A GitHub App or deploy key (recommended); today the admin who owns `RELEASE_TOKEN` | Release · publish pushes with `RELEASE_TOKEN`, so that identity must be able to bypass both rulesets. An owner's admin bypass works, but it ties releases to one person's account and lets that PAT push anywhere; move to an App/deploy key scoped to this job. |
-| `RELEASE_TOKEN` secret | Credential of the bypass actor | Pushes made with the default `GITHUB_TOKEN` do not trigger `publish-to-pypi.yml`, and `GITHUB_TOKEN` cannot bypass rulesets. |
+| `RELEASE_TOKEN` secret | Credential of the bypass actor | Pushes made with the default `GITHUB_TOKEN` do not trigger `publish-to-pypi.yml`, and `GITHUB_TOKEN` cannot bypass rulesets. Release · publish only exposes it to the step that pushes, in a job that runs no repository code. |
 | `development` pull-request rule, allowed merge methods | `squash` only (once the migration below is complete) | Nothing in this process needs a merge commit any more. Squash-only also makes `R` a single commit. |
 | Allow rebase merging | Off | No step of this process wants it. |
 
@@ -114,13 +138,25 @@ to almost every failure is **fix the cause, then re-run the failed workflow
 run** (Actions → the run → *Re-run all jobs*). Do not re-run Release · prepare
 for a release whose PR is already merged.
 
+Release · prepare and Release · publish share the `release` concurrency group,
+and GitHub keeps only **one pending run per group**: a newer queued run replaces
+the pending one, which then shows as *cancelled*. So if two release PRs are
+merged close together (or a prepare run is started while a publish waits for
+CI), a Release · publish run can end up cancelled without having done anything.
+Re-run it once the other run has finished.
+
 | Failure | State | What to do |
 |---|---|---|
 | CI on `R` was slow, flaky, or did not finish within 20 minutes | Nothing pushed | Re-run the `Python package` run for `R` until it passes, then re-run Release · publish. |
 | CI on `R` genuinely fails | Nothing pushed, but `development`'s CHANGELOG already shows `[X.Y.Z]` | `R` must not be released. Land the fix on `development`, then push a branch named `release/vX.Y.Z` from the new `development` head that moves the fix's changelog entry into the `[X.Y.Z]` section, open it as a PR into `development` and squash-merge it. That merge triggers Release · publish for the new commit. |
+| `release PR title must be exactly 'Release vX.Y.Z'` | Nothing pushed | The merged PR was not a release PR (or its title was edited). If it was meant to release, see the "CI on `R` genuinely fails" row for how to release from a new PR. |
+| `CHANGELOG.md at R has no '## [X.Y.Z]' section` / `... is empty` | Nothing pushed | The release commit has no notes for the version. Fix `CHANGELOG.md` on `development` through a new `release/vX.Y.Z` PR titled `Release vX.Y.Z`, as for a CI failure. |
 | `master is not an ancestor of the release commit` | Nothing pushed | Someone pushed to `master` directly. See [Recovering from drift](#recovering-from-drift), then re-run. |
+| `master ... contains the release commit ... but is not an ancestor of development` | Nothing pushed (on a re-run) | A stray commit reached `master` after `R`. See [Recovering from drift](#recovering-from-drift), then re-run. |
 | `git push --atomic` rejected | Nothing pushed (atomic) | Usually a missing ruleset bypass for the `RELEASE_TOKEN` identity, or `master` moved between fetch and push. Fix and re-run. |
 | `vX.Y.Z already exists on <sha>` | Nothing pushed | The tag was created by hand or by an earlier release on another commit. A published tag must not move; bump to a new version instead. |
+| `vX.Y.Z exists as a lightweight tag` | Nothing pushed | Release · publish only creates annotated tags, so this one was made by hand or by a tool, and if it was pushed with `GITHUB_TOKEN` it never triggered Publish 📦 to PyPI. If `X.Y.Z` is not on PyPI, delete the tag (`git push origin :refs/tags/vX.Y.Z`, needs the tag-ruleset bypass) and re-run; otherwise release a new version. |
+| A Release · publish run shows as *cancelled* | Nothing pushed | A newer run in the `release` concurrency group replaced it while it was pending (see above). Re-run it. |
 | GitHub Release creation failed | `master` and tag pushed, PyPI upload triggered | Re-run: the push step sees `master` and the tag already at `R` and skips them, then the Release is created (or updated). |
 | `publish-to-pypi.yml` failed | Tag exists | Re-run that workflow run; it uses `skip-existing`. |
 
@@ -191,9 +227,11 @@ Do the steps in order, verifying each:
    is rejected (if it is not, delete that tag again and fix the ruleset).
 5. **Merge the workflow PR** (with *Squash and merge*). Verify on the Actions
    tab that the drift check runs green on the resulting push.
-6. **First release, watched.** Run Release · prepare, squash-merge the release
-   PR, and follow Release · publish: it should wait for CI on `R`, push `master`
-   and the tag in one push, and create the GitHub Release; then check that
+6. **First release, watched.** Run Release · prepare with `development`
+   selected in *Use workflow from* (the copy on `master` is still the old flow
+   until this release fast-forwards it), squash-merge the release PR, and
+   follow Release · publish: it should wait for CI on `R`, push `master` and
+   the tag in one push, and create the GitHub Release; then check that
    Publish 📦 to PyPI ran and that `git merge-base --is-ancestor origin/master
    origin/development` holds.
 7. **Tighten `development`.** Only now restrict `development` to squash merges

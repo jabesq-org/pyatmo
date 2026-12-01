@@ -1,15 +1,24 @@
 name: Release · publish
 
-# When a release PR (same-repo head branch `release/vX.Y.Z`) is merged into
-# `development`, release the commit it produced (R, the PR's merge_commit_sha):
-#   1. wait for the 'Python package' workflow on R and require it to succeed,
+# When a release PR (same-repo head branch `release/vX.Y.Z`, title
+# `Release vX.Y.Z`) is merged into `development`, release the commit it
+# produced (R, the PR's merge_commit_sha):
+#   1. check the PR, wait for the 'Python package' workflow on R and require it
+#      to succeed, and extract the CHANGELOG notes for X.Y.Z from R;
 #   2. fast-forward `master` to R and push the annotated tag vX.Y.Z on R, in
-#      one atomic push (the tag push triggers `publish-to-pypi.yml`),
-#   3. create the GitHub Release with the CHANGELOG notes.
+#      one atomic push (the tag push triggers `publish-to-pypi.yml`);
+#   3. create the GitHub Release with those notes.
 # Everything keys off R, never development's moving head, so a re-run releases
 # the same commit and PRs that land later are never tagged. Every step is
 # idempotent: re-run the workflow after any failure. See
 # docs/release-process.md.
+#
+# Credential isolation: step 1 runs code from R (scripts/release.py), so it is
+# a separate job, on its own runner, without RELEASE_TOKEN. Code run in a step
+# can outlive it (a background process) and rewrite git config for later steps
+# of the same job, so a later step of that job would not be safe either. The
+# `push` job never executes repository code; it re-derives everything that
+# matters from the event and from git, and trusts `verify` only for the notes.
 
 on:
   pull_request:
@@ -19,10 +28,7 @@ on:
       - development
 
 permissions:
-  # Push master and the tag (through RELEASE_TOKEN), create the GitHub Release.
-  contents: write
-  # Read the 'Python package' workflow runs for R.
-  actions: read
+  contents: read
 
 # Share the release lock with release-prepare and never cancel a publish midway.
 concurrency:
@@ -30,8 +36,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  publish:
-    name: Fast-forward master, tag and release
+  verify:
+    name: Verify the release PR and CI
     if: >-
       github.event.pull_request.merged == true &&
       github.event.pull_request.base.ref == 'development' &&
@@ -39,28 +45,39 @@ jobs:
       startsWith(github.event.pull_request.head.ref, 'release/v')
     runs-on: ubuntu-latest
     # Bounds the whole job; the CI wait below has its own, shorter deadline.
-    timeout-minutes: 40
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      # Read the 'Python package' workflow runs for R.
+      actions: read
     env:
       RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+    outputs:
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha }}
-          fetch-depth: 0
-          # PAT so the tag push below triggers publish-to-pypi.yml. Pushes made
-          # with the default GITHUB_TOKEN do not trigger other workflows.
-          token: ${{ secrets.RELEASE_TOKEN }}
+          persist-credentials: false
 
-      - name: Resolve version and release commit
+      - name: Check the release PR
         id: version
         env:
           HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -euo pipefail
           version="${HEAD_REF#release/v}"
           # The tag is derived from the branch name; refuse anything but X.Y.Z.
           if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::bad release branch name: ${HEAD_REF}"
+            exit 1
+          fi
+          # Release · prepare titles its PR exactly so. Requiring the title as
+          # well keeps a PR that merely reuses a release/v* branch name from
+          # releasing by accident.
+          if [ "${PR_TITLE}" != "Release v${version}" ]; then
+            echo "::error::release PR title must be exactly 'Release v${version}' (from the branch ${HEAD_REF}); not releasing."
             exit 1
           fi
           if [[ ! "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
@@ -84,11 +101,14 @@ jobs:
           # since Release · prepare, R contains commits that branch never saw.
           # The push of R to development starts a 'Python package' run for R;
           # wait for it. Key off the workflow file name, as release-prepare.yml
-          # does, so renaming a job cannot narrow the gate.
+          # does, so renaming a job cannot narrow the gate. Restrict it to
+          # development: once master is fast-forwarded, R also gets a push run
+          # on master, which a re-run must not pick up instead.
           deadline=$(( $(date +%s) + 20 * 60 ))
           while :; do
             if state="$(gh run list \
-                --workflow pythonpackage.yml --commit "${RELEASE_SHA}" --event push \
+                --workflow pythonpackage.yml --branch development \
+                --commit "${RELEASE_SHA}" --event push \
                 --json headSha,status,conclusion --limit 20 \
                 --jq "[.[] | select(.headSha == \"${RELEASE_SHA}\")] | first
                       | if . == null then \"missing\"
@@ -118,55 +138,126 @@ jobs:
             sleep 30
           done
 
-      - name: Fast-forward master and push the tag
+      - name: Extract the release notes
+        id: notes
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
-          tag="v${VERSION}"
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
+          # Runs code from R; this job holds no write credential. It is the last
+          # step of the job so nothing runs after it here.
+          notes_file="${RUNNER_TEMP}/notes.md"
+          if ! python3 scripts/release.py --notes "${VERSION}" > "${notes_file}"; then
+            echo "::error::CHANGELOG.md at ${RELEASE_SHA} has no '## [${VERSION}]' section; refusing to release."
+            exit 1
+          fi
+          if ! grep -q '[^[:space:]]' "${notes_file}"; then
+            echo "::error::the '## [${VERSION}]' section of CHANGELOG.md at ${RELEASE_SHA} is empty; refusing to release."
+            exit 1
+          fi
+          notes="$(cat "${notes_file}")"
+          # Random delimiter: the notes are free text and must not be able to end
+          # the value early.
+          delimiter="NOTES_$(openssl rand -hex 16)"
+          printf 'notes<<%s\n%s\n%s\n' "${delimiter}" "${notes}" "${delimiter}" >> "$GITHUB_OUTPUT"
 
-          # Spell the refspec out: see the note in release-prepare.yml.
-          git fetch --no-tags origin '+refs/heads/master:refs/remotes/origin/master'
+  push:
+    name: Fast-forward master, tag and release
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      # Create the GitHub Release with the default token. master and the tag
+      # are pushed with RELEASE_TOKEN.
+      contents: write
+    env:
+      RELEASE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
+    steps:
+      # No step of this job runs code from the repository: the checkout only
+      # provides R and its history to git.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Decide what to push
+        id: plan
+        env:
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          set -euo pipefail
+          # Re-derive the version from the event instead of trusting the verify
+          # job's outputs, which code from R could have written.
+          version="${HEAD_REF#release/v}"
+          if [[ ! "${version}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::bad release branch name: ${HEAD_REF}"
+            exit 1
+          fi
+          if [[ ! "${RELEASE_SHA}" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::unexpected merge_commit_sha: '${RELEASE_SHA}'"
+            exit 1
+          fi
+          if [ "$(git rev-parse HEAD)" != "${RELEASE_SHA}" ]; then
+            echo "::error::checkout is not at the release commit ${RELEASE_SHA}"
+            exit 1
+          fi
+          tag="v${version}"
+
+          # Returns git merge-base --is-ancestor's answer (0 yes, 1 no) and
+          # stops on anything else, which is a git failure, not a "no".
+          is_ancestor() {
+            local rc=0
+            git merge-base --is-ancestor "$1" "$2" || rc=$?
+            if [ "${rc}" -gt 1 ]; then
+              echo "::error::git merge-base --is-ancestor $1 $2 failed (exit ${rc})"
+              exit "${rc}"
+            fi
+            return "${rc}"
+          }
+
+          # Spell the refspecs out: see the note in release-prepare.yml.
+          git fetch --no-tags origin \
+            '+refs/heads/master:refs/remotes/origin/master' \
+            '+refs/heads/development:refs/remotes/origin/development'
           master_sha="$(git rev-parse origin/master)"
 
-          refspecs=()
-
           # master: fast-forward to R, unless it is already there.
-          set +e
-          git merge-base --is-ancestor "${RELEASE_SHA}" origin/master
-          rc=$?
-          set -e
-          case "${rc}" in
-            0)
-              # master == R (a re-run after a successful push) or master is
-              # already past R (a re-run after a later release). Never rewind.
-              echo "master (${master_sha}) already contains ${RELEASE_SHA}; not pushing master"
-              ;;
-            1)
-              if ! python3 scripts/release.py --check-ancestry origin/master "${RELEASE_SHA}"; then
-                echo "::error::master (${master_sha}) is not an ancestor of the release commit ${RELEASE_SHA}, so it cannot be fast-forwarded. Something reached master without going through development (a direct push?). See docs/release-process.md, 'Recovering from drift', then re-run this workflow."
-                exit 1
-              fi
-              refspecs+=("${RELEASE_SHA}:refs/heads/master")
-              ;;
-            *)
-              echo "::error::git merge-base failed (exit ${rc})"
-              exit "${rc}"
-              ;;
-          esac
+          push_master=false
+          if is_ancestor "${RELEASE_SHA}" origin/master; then
+            # master == R (a re-run after a successful push) or master is past
+            # R. Never rewind it, but only accept it while master is still an
+            # ancestor of development: a later release keeps that true, a
+            # stray commit pushed to master does not.
+            if ! is_ancestor origin/master origin/development; then
+              echo "::error::master (${master_sha}) contains the release commit ${RELEASE_SHA} but is not an ancestor of development: a stray commit reached master without going through development. See docs/release-process.md, 'Recovering from drift', then re-run this workflow."
+              exit 1
+            fi
+            echo "master (${master_sha}) already contains ${RELEASE_SHA}; not pushing master"
+          elif is_ancestor origin/master "${RELEASE_SHA}"; then
+            push_master=true
+          else
+            echo "::error::master (${master_sha}) is not an ancestor of the release commit ${RELEASE_SHA}, so it cannot be fast-forwarded. Something reached master without going through development (a direct push?). See docs/release-process.md, 'Recovering from drift', then re-run this workflow."
+            exit 1
+          fi
 
           # Tag: create it on R, unless it already points there. Ask the remote,
           # not the local clone: the remote is what the atomic push races with.
           remote_tags="$(git ls-remote --tags origin)"
           tag_object="$(awk -v ref="refs/tags/${tag}" '$2 == ref { print $1 }' <<<"${remote_tags}")"
           tag_commit="$(awk -v ref="refs/tags/${tag}^{}" '$2 == ref { print $1 }' <<<"${remote_tags}")"
-          # A lightweight tag has no peeled ^{} line; the object is the commit.
-          tag_commit="${tag_commit:-${tag_object}}"
+          push_tag=false
           if [ -z "${tag_object}" ]; then
-            git tag -a "${tag}" -m "Release ${tag}" "${RELEASE_SHA}"
-            refspecs+=("refs/tags/${tag}:refs/tags/${tag}")
+            git -c user.name="github-actions[bot]" \
+              -c user.email="github-actions[bot]@users.noreply.github.com" \
+              tag -a "${tag}" -m "Release ${tag}" "${RELEASE_SHA}"
+            push_tag=true
+          elif [ -z "${tag_commit}" ]; then
+            # Only an annotated tag has a peeled ^{} line. This workflow never
+            # creates lightweight tags, and one pushed with GITHUB_TOKEN never
+            # triggered publish-to-pypi.yml, so do not take it as published.
+            echo "::error::${tag} exists as a lightweight tag (on ${tag_object}), which Release · publish never creates, so it may never have triggered Publish to PyPI. If ${tag} is not on PyPI, delete the tag (git push origin :refs/tags/${tag}) and re-run this workflow; if it is, release a new version instead. See docs/release-process.md."
+            exit 1
           elif [ "${tag_commit}" = "${RELEASE_SHA}" ]; then
             echo "${tag} already points at ${RELEASE_SHA}; not pushing the tag"
           else
@@ -174,27 +265,74 @@ jobs:
             exit 1
           fi
 
+          {
+            echo "tag=${tag}"
+            echo "push_master=${push_master}"
+            echo "push_tag=${push_tag}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Write the release notes
+        env:
+          NOTES: ${{ needs.verify.outputs.notes }}
+        run: |
+          set -euo pipefail
+          # Before the push, so missing notes never leave a tag without its
+          # GitHub Release.
+          if [[ ! "${NOTES}" =~ [^[:space:]] ]]; then
+            echo "::error::no release notes from the verify job"
+            exit 1
+          fi
+          printf '%s\n' "${NOTES}" > "${RUNNER_TEMP}/notes.md"
+
+      - name: Push master and the tag
+        if: steps.plan.outputs.push_master == 'true' || steps.plan.outputs.push_tag == 'true'
+        env:
+          # PAT so the tag push triggers publish-to-pypi.yml: pushes made with
+          # the default GITHUB_TOKEN do not trigger other workflows. Its
+          # identity must also bypass the master and v* tag rulesets. It is
+          # only ever in this step's environment.
+          RELEASE_TOKEN: ${{ secrets.RELEASE_TOKEN }}
+          TAG: ${{ steps.plan.outputs.tag }}
+          PUSH_MASTER: ${{ steps.plan.outputs.push_master }}
+          PUSH_TAG: ${{ steps.plan.outputs.push_tag }}
+        run: |
+          set -euo pipefail
+          if [ -z "${RELEASE_TOKEN}" ]; then
+            echo "::error::the RELEASE_TOKEN secret is not set"
+            exit 1
+          fi
+          refspecs=()
+          if [ "${PUSH_MASTER}" = "true" ]; then
+            refspecs+=("${RELEASE_SHA}:refs/heads/master")
+          fi
+          if [ "${PUSH_TAG}" = "true" ]; then
+            refspecs+=("refs/tags/${TAG}:refs/tags/${TAG}")
+          fi
           if [ "${#refspecs[@]}" -eq 0 ]; then
-            echo "master and ${tag} are already in place"
+            echo "master and ${TAG} are already in place"
             exit 0
           fi
+          # Hand the credential to this one git process through the environment,
+          # the way actions/checkout builds it: never on a command line or in
+          # .git/config.
+          auth="$(printf 'x-access-token:%s' "${RELEASE_TOKEN}" | base64 | tr -d '\n')"
+          echo "::add-mask::${auth}"
           # Atomic: master and the tag move together or not at all, so a failure
           # never leaves a tag (and a PyPI upload) without master, or the reverse.
           # No --force: the server rejects a master update that is not a
           # fast-forward (someone pushed in between) and a tag that already
-          # exists. Needs RELEASE_TOKEN's identity to bypass the master and v*
-          # tag rulesets.
-          git push --atomic origin "${refspecs[@]}"
-
-      - name: Extract release notes
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: python3 scripts/release.py --notes "${VERSION}" > notes.md
+          # exists.
+          GIT_CONFIG_COUNT=1 \
+          GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+            git push --atomic origin "${refspecs[@]}"
 
       - name: Create GitHub Release
-        # Updates the release instead of failing when a re-run finds it.
+        # Updates the release instead of failing when a re-run finds it. The
+        # default token is enough: nothing is triggered by the release event.
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: v${{ steps.version.outputs.version }}
-          name: Release v${{ steps.version.outputs.version }}
-          body_path: notes.md
+          token: ${{ github.token }}
+          tag_name: ${{ steps.plan.outputs.tag }}
+          name: Release ${{ steps.plan.outputs.tag }}
+          body_path: ${{ runner.temp }}/notes.md

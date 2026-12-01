@@ -37,9 +37,11 @@ workflows. Nothing is published by hand.
    mergeback PR into `development`.
 
    The tag push triggers **Publish 📦 to PyPI** (`publish-to-pypi.yml`).
-5. Approve the mergeback PR. With *Allow auto-merge* enabled it merges itself as a
-   merge commit. If auto-merge is off, the workflow logs a warning and you must
-   merge it manually — **as a merge commit**.
+5. Approve the mergeback PR. It is opened with `RELEASE_TOKEN`, and a PR author
+   cannot approve their own PR, so the approver must be a code owner other than the
+   token's owner. With *Allow auto-merge* enabled it then merges itself as a merge
+   commit. If auto-merge is off, the workflow logs a warning and you must merge it
+   manually — **as a merge commit**.
 
 ## The merge-method rule
 
@@ -60,6 +62,41 @@ break:
 
 `release-prepare.yml` gates on this, so drift blocks the *next* release rather
 than silently corrupting it.
+
+## Repository settings this process relies on
+
+These are configured in GitHub, not in the repository, so they can be changed
+without a PR and the process breaks silently when they are. Keep them as follows.
+
+| Setting | Value | Why |
+|---|---|---|
+| Rulesets: `required_linear_history` on `development` **and** `master` | **Never enabled** | Linear history forbids merge commits. On `development` it blocks every mergeback; on `master` it forces the release PR to be squashed or rebased. Both used to work only through admin bypass. |
+| `master` pull-request rule, allowed merge methods | `merge` only | The merge button can then offer nothing but "Create a merge commit". |
+| `development` pull-request rule, allowed merge methods | `merge`, `squash` | Feature PRs are squashed; mergebacks need `merge`. A ruleset cannot tell the two apart, which is why the drift check below exists. |
+| Allow auto-merge | On | `release-publish.yml` runs `gh pr merge --auto --merge`; without it a human picks the method and tends to get the default, squash. |
+| Allow rebase merging | Off | No step of this process wants it, and it breaks ancestry like a squash. |
+
+Two workflows guard the rest:
+
+- **Release · drift check** (`release-drift.yml`) runs on every push to `development`
+  and `master` and daily. When `master` is not an ancestor of `development` it opens
+  one `release-drift` issue and fails, so drift is seen the same day instead of at
+  the next release. It treats a release in flight (open `mergeback/v*` PR for the
+  current `master`, or a release merge from the last three hours) as normal. It is
+  never a required check.
+- **Master guard** (`master-guard.yml`) fails any PR into `master` that does not come
+  from a `release/v*` branch of this repository. That is what a contributor
+  retargeting a feature PR to `master` looks like (#699), and it leaves a commit on
+  `master` that never returns to `development`.
+
+Making `master-pr-source` a **required** check is an admin step, done once the
+workflow exists on `master` and has run: a required check that has never run leaves
+every PR into `master` waiting on a status that cannot appear. If the workflow ever
+breaks, nobody can merge into `master` until an admin disables that ruleset.
+
+Name any hand-made sync PR `sync/master-into-development-*` with the title
+"Sync master into development (merge commit only)". A squash keeps the PR title as
+the commit message, so a wrong click at least leaves a self-explanatory commit.
 
 ## Recovering from drift
 

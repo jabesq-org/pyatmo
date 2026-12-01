@@ -1,0 +1,45 @@
+name: Master guard
+
+# `master` only ever receives release merges. A PR from any other branch (a
+# contributor retargeting a feature PR, a fork) leaves a commit on `master` that
+# never reaches `development`, and the next release then fails its ancestry
+# check. Rulesets cannot filter on a PR's head branch, so this check does it.
+#
+# The job name below is what the `master` ruleset requires. Do not rename it
+# without updating the ruleset, and see docs/release-process.md before making
+# it required: the workflow has to exist on `master` first.
+
+on:
+  pull_request:
+    branches:
+      - master
+    # `edited` fires when a PR is retargeted to master after it was opened.
+    types: [opened, reopened, synchronize, edited]
+
+permissions: {}
+
+jobs:
+  master-pr-source:
+    name: master-pr-source
+    runs-on: ubuntu-latest
+    steps:
+      - name: Only release branches of this repository may target master
+        env:
+          HEAD_REF: ${{ github.head_ref }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          THIS_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # The repository check rejects a fork branch that merely happens to
+          # be called release/...
+          if [ "${HEAD_REPO}" != "${THIS_REPO}" ]; then
+            echo "::error::PRs into master must come from ${THIS_REPO}, not ${HEAD_REPO}. Target development instead."
+            exit 1
+          fi
+          case "${HEAD_REF}" in
+            release/v*) echo "OK: ${HEAD_REF}" ;;
+            *)
+              echo "::error::PRs into master must come from a release/v* branch (got '${HEAD_REF}'). Target development instead; releases reach master only through Release · prepare."
+              exit 1
+              ;;
+          esac

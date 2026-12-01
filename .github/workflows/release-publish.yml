@@ -84,7 +84,7 @@ jobs:
           url="$(gh pr create \
             --base development \
             --head "${branch}" \
-            --title "Mergeback v${VERSION}" \
+            --title "Mergeback v${VERSION} (merge commit only)" \
             --body "${body}")"
           # --merge pins the method to a merge commit server-side and --auto waits
           # for the required approval, so no human picks a merge method. Needs

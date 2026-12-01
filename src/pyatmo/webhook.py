@@ -210,6 +210,9 @@ def _lift_nested_home_event(payload: dict[str, Any]) -> dict[str, Any]:
     Netatmo sends this push both flat (`event_type`, `home` at the top level)
     and nested, with everything under `extra_params` and no top-level
     `event_type`. The nested form is lifted so both take the same path.
+
+    Top-level keys win over nested ones, so a nested `home_id` can never
+    reroute a payload that names a different home at the top level.
     """
     extra = payload.get("extra_params")
     if (
@@ -218,7 +221,7 @@ def _lift_nested_home_event(payload: dict[str, Any]) -> dict[str, Any]:
         and isinstance(extra, dict)
         and extra.get("event_type")
     ):
-        return {**payload, **extra}
+        return {**extra, **payload}
     return payload
 
 
@@ -369,6 +372,7 @@ async def process_webhook(
     # proves the webhook path works end to end.
     account.last_webhook_at = time()
 
+    original = payload
     payload = _lift_nested_home_event(payload)
     event_type = str_or_none(payload.get("event_type"))
     push_type = str_or_none(payload.get("push_type"))
@@ -393,7 +397,9 @@ async def process_webhook(
         )
 
     home = account.homes.get(home_id) if home_id else None
-    return replace(result, events=build_webhook_events(payload, home))
+    # `raw` is documented as the caller's dict, not the lifted copy.
+    events = [replace(e, raw=original) for e in build_webhook_events(payload, home)]
+    return replace(result, events=events)
 
 
 def _process_standard_envelope(

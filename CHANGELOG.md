@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+## [9.9.2] - 2026-12-01
+
 ### Added
 
 - `NRV.motor_position`: the radiator valve's raw motor position from
@@ -647,6 +649,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix crash when station name is not contained in the backend data
 
+[9.9.2]: https://github.com/jabesq-org/pyatmo/compare/v9.9.1...v9.9.2
 [9.9.1]: https://github.com/jabesq-org/pyatmo/compare/v9.9.0...v9.9.1
 [9.9.0]: https://github.com/jabesq-org/pyatmo/compare/v9.8.0...v9.9.0
 [9.8.0]: https://github.com/jabesq-org/pyatmo/compare/v9.7.0...v9.8.0

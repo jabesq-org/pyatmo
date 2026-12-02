@@ -73,6 +73,37 @@ async def test_async_switch_NLIS(async_home):
     assert module.reachable is True
 
 
+async def test_async_switch_NLIS_single_gang_is_exposed(async_home):
+    """A single-gang NLIS has no # suffix but is still a switch."""
+    module_id = "12:34:56:00:01:01:01:ff"
+    room_id = next(iter(async_home.rooms))
+    module = async_home.get_module(
+        {
+            "id": module_id,
+            "type": "NLIS",
+            "name": "Single-gang switch",
+            "room_id": room_id,
+            "bridge": "12:34:56:80:00:12:ac:f2",
+        }
+    )
+
+    assert module.is_sub_module is False
+    assert module.room_id == room_id
+    assert module.device_category == DeviceCategory.switch
+
+    with patch.object(
+        async_home, "async_set_state", AsyncMock(return_value=True)
+    ) as set_state:
+        assert await module.async_on() is True
+    set_state.assert_awaited_once_with(
+        {
+            "modules": [
+                {"id": module_id, "on": True, "bridge": "12:34:56:80:00:12:ac:f2"}
+            ]
+        }
+    )
+
+
 async def test_async_switch_NLIS_follows_parent_unreachable(async_account):
     """NLIS gangs report unreachable once the parent module does."""
     home_id = "91763b24c43d3e344f424e8b"

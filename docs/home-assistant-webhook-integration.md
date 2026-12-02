@@ -395,18 +395,35 @@ An initial POST adds the webhook. If POST returns 409 WH009, pyatmo lists the
 existing registration: an identical URL returns successfully without issuing
 PUT or DELETE, while a different URL raises the conflict without replacing it. Use
 `async_addwebhook(url, replace=True)` only when the caller explicitly owns the registration and intends
-to replace or reactivate the existing URL. A PUT of an identical URL was
-observed to generate a fresh `webhook_activation` event (2026-12-01).
+to replace the existing URL. It sends a single PUT, measured on 2026-12-02:
+
+- a **different** URL registered: replaced; the old URL gets a `webhook_deletion`, the new URL
+  a `webhook_activation`;
+- the **same** URL registered: `200` and **no** activation, neither ~1 min after the previous
+  activation nor after a 5 minute idle gap;
+- nothing registered: `200`, the URL is registered and an activation follows.
+
+`replace=True` therefore does not re-arm an unchanged URL. The call that does is
+`async_dropwebhook()` followed by a plain `async_addwebhook(url)`: the drop produced a
+`webhook_deletion` and the add a `webhook_activation`, both at once. An earlier observation
+(2026-12-01) that a same-URL PUT produced a fresh activation was not reproduced.
 
 **An activation is not prompt.** One measured run took ~31 s; Netatmo state that activations
 currently still go through their **legacy delivery system** and were delayed by one to two
 minutes in their own tests. Budget for tens of seconds to a couple of minutes, and never for a
 fixed figure.
 
-**Do not build a liveness probe on activations.** Explicit replacement with
-PUT can produce a new activation, but it still does not establish that
-subsequent device events will be delivered. Repeatedly replacing to elicit
-activations also changes webhook delivery state unnecessarily.
+**Every event arrived twice.** In the 2026-12-02 runs Netatmo delivered each event a second
+time, 11 to 37 s after the first and from a different source IP. A handler must tolerate
+duplicates, as the replay note under *Authenticating incoming webhook requests* already requires.
+Event types in these runs were inferred from payload size (71 bytes activation, 69 bytes
+deletion) and the order of events, not from opened bodies, and all runs used one throwaway
+application; whether older applications behave the same is unverified.
+
+**Do not build a liveness probe on activations.** A PUT to a different URL, or a drop followed
+by an add, produces a new activation; a same-URL PUT did not (2026-12-02). Either way an
+activation does not establish that subsequent device events will be delivered, and repeatedly
+replacing or re-registering to elicit activations changes webhook delivery state unnecessarily.
 
 What to use instead:
 
@@ -445,6 +462,9 @@ only webhook endpoints pyatmo calls. They were measured on 2026-08-15:
 | `POST webhooks/v1` with the **same** URL again | `409`, same body (measured 2026-12-01) |
 | `POST webhooks/v1` with a **different** URL | `409`, same body; the incumbent stays registered (measured 2026-12-01) |
 | `PUT webhooks/v1` with an array containing one URL object | `200`, replaces the registration (2026-12-01) |
+| `PUT webhooks/v1` with nothing registered | `200`, registers the URL; `webhook_activation` follows (measured 2026-12-02) |
+| `PUT webhooks/v1` with the **same** URL registered | `200`, **no** `webhook_activation` (measured 2026-12-02) |
+| `DELETE webhooks/v1`, then `POST` 10 s later | `webhook_deletion` at once, `webhook_activation` at once, no code 27 (measured 2026-12-02) |
 | `DELETE webhooks/v1`, no body | `200`, the application's webhook is cleared |
 
 The limit is **one webhook per application**, which is what the `409` means. A `POST` never replaces: it is refused when a webhook already

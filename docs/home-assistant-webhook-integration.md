@@ -364,6 +364,10 @@ if not pyatmo.verify_webhook_signature(raw_body, client_secret, signature):
 payload = await request.json()
 ```
 
+A valid signature does not prevent replay of the same request. Consumers
+must handle duplicate deliveries idempotently or deduplicate where a
+stable event identifier is available.
+
 Use the application's client secret, not the Netatmo access or refresh
 token. Home Assistant Cloud Link does not expose Nabu Casa's application
 secret to Home Assistant, so that authentication option cannot use the

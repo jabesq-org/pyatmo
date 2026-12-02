@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import hmac
 from time import time
 
 import pytest
@@ -2151,3 +2152,11 @@ async def test_process_webhook_device_event_motor_data_event_nrv(async_account):
 def test_verify_webhook_signature(body, secret, signature, expected):
     assert verify_webhook_signature(body, secret, signature) is expected
     assert pyatmo.verify_webhook_signature is verify_webhook_signature
+
+
+def test_verify_webhook_signature_rejects_empty_client_secret():
+    """An empty HMAC key cannot authenticate a webhook request."""
+    body = b'{"push_type":"device_event"}'
+    forged_signature = hmac.digest(b"", body, "sha256").hex()
+
+    assert not verify_webhook_signature(body, "", forged_signature)

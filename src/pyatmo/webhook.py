@@ -193,7 +193,7 @@ def verify_webhook_signature(
     raw_body: bytes, client_secret: str, signature: str | None
 ) -> bool:
     """Verify the X-Netatmo-secret header against the unmodified request body."""
-    if signature is None or not signature.isascii():
+    if not client_secret or signature is None or not signature.isascii():
         return False
     expected = hmac.digest(client_secret.encode(), raw_body, "sha256").hex()
     return hmac.compare_digest(expected, signature)

@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Expose `verify_webhook_signature` to authenticate Netatmo webhook payloads against
   the application secret and the `X-Netatmo-secret` HMAC-SHA256 header.
 
+### Fixed
+
+- Request a topology refresh when a `set_point`, `cancel_set_point` or
+  `setpoint_event` webhook names a room that is not loaded, even if other rooms in
+  the payload were merged (#717)
+
 ## [9.9.3] - 2026-12-01
 
 ### Fixed

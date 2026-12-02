@@ -30,7 +30,7 @@ SIREN_BASE_URL: str = "https://app.netatmo.net/"
 AUTH_REQ_ENDPOINT = "oauth2/token"
 AUTH_URL_ENDPOINT = "oauth2/authorize"
 # Note: the REST webhook surface carries no "api/" prefix, unlike every other
-# endpoint here; it serves GET, POST and DELETE for the single registration.
+# endpoint here; it serves GET, POST, PUT and DELETE for the single registration.
 WEBHOOK_ENDPOINT = "webhooks/v1"
 
 GETHOMESDATA_ENDPOINT = "api/homesdata"

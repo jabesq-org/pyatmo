@@ -801,11 +801,17 @@ async def test_handle_error_400_code_21_stays_generic(auth):
 
 
 async def test_addwebhook_rejected_url_is_not_an_invalid_home():
-    """A webhook error code must never be interpreted as an invalid home ID.
+    """A URL Netatmo refuses must not surface as a rejected home.
 
-    The older webhook API could return generic code 21. The new PUT
-    endpoint returns WH006 for malformed URLs, but generic API errors
-    must still be preserved without transforming them into home errors.
+    The legacy ``api/addwebhook`` answered a URL whose host does not resolve
+    with the very same ``400`` + code 21 that ``/homestatus`` answers a
+    rejected home id with (both measured 2026-08-14, against the legacy
+    endpoint; whether ``POST webhooks/v1`` rejects an unresolvable host the
+    same way is assumed, not measured). What this pins does not depend on that:
+    code 21 must not become ``InvalidHomeError`` anywhere, and that pairing is
+    still reachable from ``/homestatus``. A consumer acting on
+    ``InvalidHomeError`` would stop polling a perfectly good home because of a
+    webhook registration mistake.
     """
 
     class _Session:
@@ -1200,8 +1206,8 @@ async def test_addwebhook_same_url_cannot_clobber_concurrent_replacement(auth):
         )
 
     async def racing_put(*_args, **_kwargs):
-        registered["url"] = "https://example.com/hook"
-        return MockResponse({"status": "ok"}, 200)
+        msg = "the default flow must never PUT"
+        raise AssertionError(msg)
 
     auth.async_get_request = racing_get
     auth.async_put_request = racing_put

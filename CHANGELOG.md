@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `async_put_api_request` and `async_put_request` to `AbstractAsyncAuth`:
+  bearer-authenticated PUT helpers with the same 429 retry as the other requests.
 - Expose `verify_webhook_signature` to authenticate Netatmo webhook payloads against
   the application secret and the `X-Netatmo-secret` HMAC-SHA256 header.
 

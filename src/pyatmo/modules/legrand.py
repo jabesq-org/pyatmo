@@ -82,9 +82,9 @@ class NLIS(Switch):
     def __init__(self, home: Home, module: ModuleT) -> None:
         """Initialize NLIS module."""
         super().__init__(home, module)
-        if not self.is_sub_module:
-            # This is a workaround for the fact the this module type has three entries in the API
-            # but one of them is not a light switch
+        if not self.is_sub_module and not self.room_id:
+            # Multi-gang switches have a synthetic parent without a room.
+            # Single-gang switches also lack a # suffix, but have a room.
             self.device_category = None
 
 

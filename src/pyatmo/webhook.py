@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
 from enum import Enum
+import hmac
 import logging
 from time import time
 from typing import TYPE_CHECKING, Any, NamedTuple, cast
@@ -186,6 +187,16 @@ class WebhookResult:
     def needs_refresh(self) -> bool:
         """True when the consumer should poll; see `refresh_scope` for which."""
         return bool(self.refresh_scope)
+
+
+def verify_webhook_signature(
+    raw_body: bytes, client_secret: str, signature: str | None
+) -> bool:
+    """Verify the X-Netatmo-secret header against the unmodified request body."""
+    if signature is None or not signature.isascii():
+        return False
+    expected = hmac.digest(client_secret.encode(), raw_body, "sha256").hex()
+    return hmac.compare_digest(expected, signature)
 
 
 def classify(event_type: str | None, push_type: str | None) -> WebhookKind:

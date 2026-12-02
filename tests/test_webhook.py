@@ -21,6 +21,7 @@ from pyatmo.webhook import (
     classify,
     process_webhook,
     resolve_home_id,
+    verify_webhook_signature,
 )
 
 
@@ -2119,3 +2120,34 @@ async def test_process_webhook_device_event_motor_data_event_nrv(async_account):
     assert result.touched_ids == [module_id]
     assert valve.motor_position == 2095
     assert result.refresh_scope == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("body", "secret", "signature", "expected"),
+    [
+        (
+            b'{"push_type":"device_event"}',
+            "test-secret",
+            "6a1e84fdde4d9b2f8d52c3343c951215344eaf0fb808be702c09a2c2cbc9fb57",
+            True,
+        ),
+        (
+            b"{}",
+            "test-secret",
+            "6a1e84fdde4d9b2f8d52c3343c951215344eaf0fb808be702c09a2c2cbc9fb57",
+            False,
+        ),
+        (
+            b'{"push_type":"device_event"}',
+            "wrong-secret",
+            "6a1e84fdde4d9b2f8d52c3343c951215344eaf0fb808be702c09a2c2cbc9fb57",
+            False,
+        ),
+        (b'{"push_type":"device_event"}', "test-secret", None, False),
+        (b'{"push_type":"device_event"}', "test-secret", "not-hex", False),
+        (b'{"push_type":"device_event"}', "test-secret", "é", False),
+    ],
+)
+def test_verify_webhook_signature(body, secret, signature, expected):
+    assert verify_webhook_signature(body, secret, signature) is expected
+    assert pyatmo.verify_webhook_signature is verify_webhook_signature

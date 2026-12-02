@@ -729,7 +729,9 @@ def _process_state(
         EVENT_TYPE_SETPOINT_EVENT,
     ):
         touched, unresolved = _merge_rooms(home, payload)
-        refresh_scope = _topology_if_unresolved(not touched and unresolved)
+        # A payload can name several rooms: one that is not loaded still needs
+        # a topology re-fetch even when the others merged.
+        refresh_scope = _topology_if_unresolved(unresolved)
     elif event_type == EVENT_TYPE_THERM_MODE:
         home_data = payload.get("home")
         therm_mode = (

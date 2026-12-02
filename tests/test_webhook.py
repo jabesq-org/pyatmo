@@ -523,12 +523,21 @@ async def test_process_webhook_setpoint_event_alias_merges_room(async_account):
 
 
 @pytest.mark.usefixtures("async_home")
-async def test_process_webhook_set_point_partial_room_match(async_account):
+@pytest.mark.parametrize(
+    "event_type",
+    ["set_point", "cancel_set_point", "setpoint_event"],
+)
+async def test_process_webhook_set_point_mixed_known_and_unknown_rooms(
+    async_account,
+    event_type,
+):
+    """One known room merges; one unknown room id still self-heals with TOPOLOGY."""
     home_id = "91763b24c43d3e344f424e8b"
     room = async_account.homes[home_id].rooms["2746182631"]
+    assert room.therm_setpoint_mode == "away"
 
     payload = {
-        "event_type": "set_point",
+        "event_type": event_type,
         "home": {
             "id": home_id,
             "rooms": [
@@ -543,6 +552,32 @@ async def test_process_webhook_set_point_partial_room_match(async_account):
     assert result.kind is WebhookKind.STATE
     assert result.touched_ids == ["2746182631"]
     assert room.therm_setpoint_mode == "manual"
+    assert result.refresh_scope == frozenset({RefreshScope.TOPOLOGY})
+
+
+@pytest.mark.usefixtures("async_home")
+async def test_process_webhook_set_point_only_known_rooms_no_refresh(async_account):
+    """Every named room is loaded: merge both and request no refresh."""
+    home_id = "91763b24c43d3e344f424e8b"
+    rooms = async_account.homes[home_id].rooms
+
+    payload = {
+        "event_type": "set_point",
+        "home": {
+            "id": home_id,
+            "rooms": [
+                {"id": "2746182631", "therm_setpoint_mode": "manual"},
+                {"id": "3688132631", "therm_setpoint_mode": "max"},
+            ],
+        },
+        "push_type": "display_change",
+    }
+    result = await process_webhook(async_account, payload)
+
+    assert result.kind is WebhookKind.STATE
+    assert result.touched_ids == ["2746182631", "3688132631"]
+    assert rooms["2746182631"].therm_setpoint_mode == "manual"
+    assert rooms["3688132631"].therm_setpoint_mode == "max"
     assert result.refresh_scope == frozenset()
 
 

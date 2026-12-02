@@ -417,9 +417,8 @@ limit, `async_addwebhook(url)` performs a GET: when that returns only the
 requested URL, it returns successfully without issuing PUT or DELETE;
 when a different URL is registered, it raises the original conflict without
 deleting or replacing it. A failed GET likewise prevents replacement.
-Explicit replacement uses `async_addwebhook(url, replace=True)`, or
-`async_replace_webhooks(urls)` for a list of URLs, and sends one PUT
-request. Neither path requires a DELETE.
+Explicit replacement uses `async_addwebhook(url, replace=True)` to send one
+PUT request with a single URL. No DELETE is required.
 
 The default flow deliberately does not PUT after a matching GET. Without a
 conditional replacement operation, a second client could take over between

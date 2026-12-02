@@ -133,11 +133,6 @@ async def test_local_http_registration_same_url_and_explicit_replacement(wire_se
         assert server.activation_count == 2
 
         server.methods.clear()
-        await auth.async_replace_webhooks([URL_A])
-        assert server.urls == [URL_A]
-        assert server.methods == ["PUT"]
-
-        server.methods.clear()
         await auth.async_dropwebhook()
         assert server.urls == []
         assert server.methods == ["DELETE"]

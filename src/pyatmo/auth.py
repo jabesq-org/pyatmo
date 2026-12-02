@@ -501,7 +501,16 @@ class AbstractAsyncAuth(ABC):
         Set replace=True to explicitly replace or reactivate the registration.
         """
         if replace:
-            await self.async_replace_webhooks([webhook_url])
+            try:
+                resp = await self.async_put_api_request(
+                    endpoint=WEBHOOK_ENDPOINT,
+                    params={"json": [{"url": webhook_url}]},
+                )
+            except TimeoutError as exc:
+                msg = "Webhook replacement timed out"
+                raise ApiError(msg) from exc
+
+            LOG.debug("replace_webhook: %s", resp)
             return
 
         try:
@@ -524,19 +533,6 @@ class AbstractAsyncAuth(ABC):
                 raise
         else:
             LOG.debug("addwebhook: %s", resp)
-
-    async def async_replace_webhooks(self, webhook_urls: list[str]) -> None:
-        """Replace all registered webhook URLs for the authorized user."""
-        try:
-            resp = await self.async_put_api_request(
-                endpoint=WEBHOOK_ENDPOINT,
-                params={"json": [{"url": url} for url in webhook_urls]},
-            )
-        except TimeoutError as exc:
-            msg = "Webhook replacement timed out"
-            raise ApiError(msg) from exc
-
-        LOG.debug("replace_webhooks: %s", resp)
 
     async def async_dropwebhook(self) -> None:
         """Unregister this application's webhook."""

@@ -1287,6 +1287,7 @@ async def test_addwebhook_explicit_replacement_uses_put(auth):
 
     await auth.async_addwebhook("https://example.com/hook", replace=True)
 
+    assert replaced["url"] == "https://api.netatmo.com/webhooks/v1"
     assert replaced["params"] == {"json": [{"url": "https://example.com/hook"}]}
     assert posted == listed == deleted == {}
 
@@ -1300,6 +1301,14 @@ async def test_addwebhook_post_timeout_raises_api_error(auth):
         await auth.async_addwebhook("https://example.com/hook")
 
     assert replaced == {}
+
+
+async def test_addwebhook_explicit_replacement_timeout_raises_api_error(auth):
+    """A PUT timeout is reported as a webhook replacement failure."""
+    _stub(auth, "put", exc=TimeoutError)
+
+    with pytest.raises(ApiError, match="Webhook replacement timed out"):
+        await auth.async_addwebhook("https://example.com/hook", replace=True)
 
 
 async def test_explicit_replacement_put_failure_is_not_deleted(auth):
@@ -1364,39 +1373,3 @@ async def test_throttling_error_carries_status_and_code(auth):
 
     assert exc_info.value.status == 403
     assert exc_info.value.code == 26
-
-
-async def test_replace_webhooks_sends_json_array(auth):
-    """Replacement uses a single PUT with the documented array body."""
-    posted = _stub(auth, "post")
-    deleted = _stub(auth, "delete")
-    replaced = _stub(auth, "put")
-
-    await auth.async_replace_webhooks(["https://example.com/hook"])
-
-    assert replaced["url"] == "https://api.netatmo.com/webhooks/v1"
-    assert replaced["params"] == {"json": [{"url": "https://example.com/hook"}]}
-    assert posted == deleted == {}
-
-
-async def test_replace_webhooks_timeout_raises_api_error(auth):
-    """A replacement timeout is reported as such."""
-    _stub(auth, "put", exc=TimeoutError)
-
-    with pytest.raises(ApiError, match="Webhook replacement timed out"):
-        await auth.async_replace_webhooks(["https://example.com/hook"])
-
-
-async def test_replace_webhooks_propagates_api_error(auth):
-    """Forward replacement input and propagate the server's error unchanged."""
-    error = ApiError("Webhook limit reached", status=409, code="WH009")
-    replaced = _stub(auth, "put", exc=error)
-    deleted = _stub(auth, "delete")
-    urls = ["https://example.com/one", "https://example.com/two"]
-
-    with pytest.raises(ApiError) as exc_info:
-        await auth.async_replace_webhooks(urls)
-
-    assert replaced["params"] == {"json": [{"url": url} for url in urls]}
-    assert exc_info.value is error
-    assert deleted == {}

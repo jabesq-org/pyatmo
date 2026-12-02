@@ -12,8 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Register new webhooks with POST; when the identical URL already exists,
   return success without mutating it. A different URL is preserved unless
   replacement or reactivation is explicitly requested (`replace=True`).
-- Support single-request replacement through `async_replace_webhooks()`,
-  with a matching bearer-authenticated PUT transport.
+- Support explicit single-URL replacement with `async_addwebhook(url, replace=True)`
+  through a bearer-authenticated PUT request.
 
 
 ## [9.9.3] - 2026-12-01

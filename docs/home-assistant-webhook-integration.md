@@ -390,22 +390,23 @@ does not trigger another activation:
 | `addwebhook` with a **different** URL | registration replaced silently, `webhook_activation` follows, no `dropwebhook` involved |
 | `dropwebhook` then `addwebhook` | `webhook_activation` follows |
 
-pyatmo no longer calls those endpoints; it registers through `webhooks/v1` (see below), where a
-`POST` while a webhook is registered was measured to answer `409` (`WH009`) rather than replace
-silently. `async_addwebhook` handles that `409` by deleting and re-posting, so registering a
-different URL goes through that path. Re-posting the **same** URL on `webhooks/v1` also returns
-`409` (measured on 2026-12-01), unlike the legacy endpoint above, so `async_addwebhook` deletes
-and re-registers it as well.
+pyatmo no longer calls those endpoints; it registers through `webhooks/v1`.
+An initial POST adds the webhook. If POST returns 409 WH009, pyatmo lists the
+existing registration: an identical URL returns successfully without issuing
+PUT or DELETE, while a different URL raises the conflict without replacing it. Use
+`async_addwebhook(url, replace=True)` only when the caller explicitly owns the registration and intends
+to replace or reactivate the existing URL. A PUT of an identical URL was
+observed to generate a fresh `webhook_activation` event (2026-12-01).
 
 **An activation is not prompt.** One measured run took ~31 s; Netatmo state that activations
 currently still go through their **legacy delivery system** and were delayed by one to two
 minutes in their own tests. Budget for tens of seconds to a couple of minutes, and never for a
 fixed figure.
 
-**Do not build a liveness probe on activations.** Eliciting one means pointing the webhook
-somewhere else and back, which leaves a window in which no working webhook is registered, and a
-failed re-add leaves the consumer with none at all — and the answer arrives minutes later, if
-the URL changed at all.
+**Do not build a liveness probe on activations.** Explicit replacement with
+PUT can produce a new activation, but it still does not establish that
+subsequent device events will be delivered. Repeatedly replacing to elicit
+activations also changes webhook delivery state unnecessarily.
 
 What to use instead:
 
@@ -443,26 +444,30 @@ only webhook endpoints pyatmo calls. They were measured on 2026-08-15:
 | `POST webhooks/v1` with one already registered | `409`, `{"code":"WH009","message":"webhook limit reached for this application"}` |
 | `POST webhooks/v1` with the **same** URL again | `409`, same body (measured 2026-12-01) |
 | `POST webhooks/v1` with a **different** URL | `409`, same body; the incumbent stays registered (measured 2026-12-01) |
+| `PUT webhooks/v1` with an array containing one URL object | `200`, replaces the registration (2026-12-01) |
 | `DELETE webhooks/v1`, no body | `200`, the application's webhook is cleared |
 
-The limit is **one webhook per application**, which is what the `409` means. A `POST` never
-replaces: it is refused, whatever the URL, until the incumbent is deleted.
+The limit is **one webhook per application**, which is what the `409` means. A `POST` never replaces: it is refused when a webhook already
+exists, regardless of its URL. An explicit PUT can replace it in one request.
 
 Netatmo state that the webhook management endpoints **work for both delivery systems**: how a
 webhook is registered says nothing about which system delivers it.
 
-pyatmo reads and writes through `webhooks/v1` only. `auth.async_addwebhook(url)` sends
-`POST webhooks/v1`; on a `409` (`WH009`, the one-webhook limit) it sends `DELETE webhooks/v1` to
-clear the incumbent and posts **once** more, surfacing a second conflict rather than retrying.
-The delete is triggered by **any** `409` status, not only `WH009`, so an unrelated conflict also
-removes the incumbent. That replace path briefly leaves the application with no registration at
-all. If the retry is refused it stays without one, but if the retry's response is lost or times
-out the registration state is **unknown** — Netatmo may have accepted it — so call
-`async_list_webhooks()` before retrying. The sequence is not serialized: two clients sharing one
-application that register different URLs concurrently can have one client's conflict-recovery
-`DELETE` remove the URL the other just registered, while the other returns success. Serialize
-registration across such clients. `auth.async_dropwebhook()` sends `DELETE webhooks/v1`, and
-`auth.async_list_webhooks()` sends `GET webhooks/v1`.
+pyatmo uses POST for a new registration. On the documented 409 WH009
+limit, `async_addwebhook(url)` performs a GET: when that returns only the
+requested URL, it returns successfully without issuing PUT or DELETE;
+when a different URL is registered, it raises the original conflict without
+deleting or replacing it. A failed GET likewise prevents replacement.
+Explicit replacement uses `async_addwebhook(url, replace=True)` to send one
+PUT request with a single URL. No DELETE is required.
+
+The default flow deliberately does not PUT after a matching GET. Without a
+conditional replacement operation, a second client could take over between
+GET and PUT and the PUT would overwrite its registration. Explicit replacement
+is destructive by design and should be coordinated across clients.
+`async_dropwebhook()` sends DELETE and `async_list_webhooks()` sends GET.
+A failed or timed-out PUT leaves the resulting remote registration state
+uncertain; check `async_list_webhooks()` before retrying.
 
 **Open caveat:** it is not known whether `webhooks/v1` is provisioned for older Netatmo
 applications. There is deliberately **no fallback** to the legacy endpoints; an `ApiError` with

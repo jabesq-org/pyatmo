@@ -7,11 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Changed
+
+- `async_addwebhook` no longer deletes whatever webhook is registered when
+  Netatmo answers 409 `WH009`; it only registers with POST and never deletes
+  (#716). If the identical URL is already registered it returns success without
+  changing it, so no new `webhook_activation` is sent. If a different URL is
+  registered the 409 is raised and the existing webhook is left in place.
+  Callers that relied on the silent replacement must now pass
+  `async_addwebhook(url, replace=True)`, which replaces it with a single
+  authenticated PUT.
+
 ### Added
 
+- Add `async_put_api_request` and `async_put_request` to `AbstractAsyncAuth`:
+  bearer-authenticated PUT helpers with the same 429 retry as the other requests.
 - Expose `verify_webhook_signature` to authenticate Netatmo webhook payloads against
   the application secret and the `X-Netatmo-secret` HMAC-SHA256 header.
-
 
 ## [9.9.3] - 2026-12-01
 

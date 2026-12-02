@@ -12,6 +12,7 @@ from aiohttp import ContentTypeError
 import pytest
 from tenacity import Future, RetryCallState
 
+from pyatmo import WebhookRegistration
 from pyatmo.auth import (
     INITIAL_BACKOFF,
     MAX_BACKOFF,
@@ -1330,6 +1331,71 @@ async def test_explicit_replacement_put_failure_is_not_deleted(auth):
 
     assert exc_info.value is put_failure
     assert posted == listed == deleted == {}
+
+
+async def test_addwebhook_new_registration_returns_registered(auth):
+    """A POST that succeeds reports a fresh registration."""
+    posted = _stub(auth, "post")
+
+    result = await auth.async_addwebhook("https://example.com/hook")
+
+    assert result is WebhookRegistration.REGISTERED
+    assert posted["params"] == {"json": {"url": "https://example.com/hook"}}
+
+
+async def test_addwebhook_same_url_conflict_returns_already_registered(auth):
+    """A 409 WH009 for our own URL reports that nothing changed.
+
+    Netatmo sends no new webhook_activation in this case (#723), so a caller
+    that needs one has to tell it apart from a fresh registration.
+    """
+    conflict = ApiError("409 - webhook limit", status=409, code="WH009")
+    posted = _stub(auth, "post", exc=conflict)
+    listed = _stub(
+        auth,
+        "get",
+        {"status": "ok", "body": [{"url": "https://example.com/hook"}]},
+    )
+    replaced = _stub(auth, "put")
+    deleted = _stub(auth, "delete")
+
+    result = await auth.async_addwebhook("https://example.com/hook")
+
+    assert result is WebhookRegistration.ALREADY_REGISTERED
+    # The POST was tried and the registration was read back; nothing changed.
+    assert posted["params"] == {"json": {"url": "https://example.com/hook"}}
+    assert listed
+    assert replaced == deleted == {}
+
+
+async def test_addwebhook_explicit_replacement_returns_replaced(auth):
+    """A PUT that succeeds reports a replacement."""
+    replaced = _stub(auth, "put")
+
+    result = await auth.async_addwebhook("https://example.com/hook", replace=True)
+
+    assert result is WebhookRegistration.REPLACED
+    assert replaced["params"] == {"json": [{"url": "https://example.com/hook"}]}
+
+
+async def test_addwebhook_replace_with_nothing_registered_sends_only_a_put(auth):
+    """replace=True on an empty registration sends one PUT and nothing else.
+
+    Measured live on 2026-12-02 (#723): a PUT with nothing registered answers
+    200, registers the URL and an activation follows. No POST fallback and no
+    GET or DELETE are needed, so none may be sent.
+    """
+    posted = _stub_sequence(auth, "post", [])
+    listed = _stub_sequence(auth, "get", [])
+    deleted = _stub_sequence(auth, "delete", [])
+    replaced = _stub_sequence(auth, "put", [MockResponse({"status": "ok"}, 200)])
+
+    result = await auth.async_addwebhook("https://example.com/hook", replace=True)
+
+    assert result is WebhookRegistration.REPLACED
+    assert len(replaced) == 1
+    assert replaced[0]["params"] == {"json": [{"url": "https://example.com/hook"}]}
+    assert posted == listed == deleted == []
 
 
 async def test_handle_error_names_the_home_from_a_json_body(auth):

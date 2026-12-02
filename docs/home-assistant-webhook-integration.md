@@ -480,6 +480,11 @@ when a different URL is registered, it raises the original conflict without
 deleting or replacing it. A failed GET likewise prevents replacement.
 Explicit replacement uses `async_addwebhook(url, replace=True)` to send one
 PUT request with a single URL. No DELETE is required.
+The call returns a `WebhookRegistration`: `REGISTERED` after the POST,
+`ALREADY_REGISTERED` when the GET found the same URL (nothing changed, so no new
+`webhook_activation`), or `REPLACED` after the PUT. `REPLACED` does not imply a new
+`webhook_activation`: a PUT of the URL that is already registered sends none, and the
+call cannot tell that case apart without a GET.
 
 The default flow deliberately does not PUT after a matching GET. Without a
 conditional replacement operation, a second client could take over between

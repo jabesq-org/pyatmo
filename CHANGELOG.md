@@ -17,6 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Callers that relied on the silent replacement must now pass
   `async_addwebhook(url, replace=True)`, which replaces it with a single
   authenticated PUT.
+- `async_addwebhook` now returns a `WebhookRegistration` telling whether the
+  webhook was registered, was already registered (nothing changed, no new
+  activation) or was replaced; callers that need a fresh activation for an
+  unchanged URL must drop and register again (#723).
 
 ### Added
 

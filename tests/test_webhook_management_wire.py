@@ -6,6 +6,7 @@ from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestServer
 import pytest
 
+from pyatmo import WebhookRegistration
 from pyatmo.auth import AbstractAsyncAuth
 from pyatmo.exceptions import ApiError
 
@@ -108,12 +109,14 @@ async def test_local_http_registration_same_url_and_explicit_replacement(wire_se
     server, base_url = wire_server
     async with ClientSession() as session:
         auth = _WireAuth(session, base_url=base_url)
-        await auth.async_addwebhook(URL_A)
+        registered = await auth.async_addwebhook(URL_A)
+        assert registered is WebhookRegistration.REGISTERED
         assert server.urls == [URL_A]
         assert server.methods == ["POST"]
 
         server.methods.clear()
-        await auth.async_addwebhook(URL_A)
+        unchanged = await auth.async_addwebhook(URL_A)
+        assert unchanged is WebhookRegistration.ALREADY_REGISTERED
         assert server.urls == [URL_A]
         assert server.methods == ["POST", "GET"]
         assert server.activation_count == 1
@@ -127,7 +130,8 @@ async def test_local_http_registration_same_url_and_explicit_replacement(wire_se
         assert server.methods == ["POST", "GET"]
 
         server.methods.clear()
-        await auth.async_addwebhook(URL_B, replace=True)
+        replaced = await auth.async_addwebhook(URL_B, replace=True)
+        assert replaced is WebhookRegistration.REPLACED
         assert server.urls == [URL_B]
         assert server.methods == ["PUT"]
         assert server.activation_count == 2
@@ -136,6 +140,24 @@ async def test_local_http_registration_same_url_and_explicit_replacement(wire_se
         await auth.async_dropwebhook()
         assert server.urls == []
         assert server.methods == ["DELETE"]
+
+
+async def test_local_http_replace_with_nothing_registered_sends_only_a_put(
+    wire_server,
+):
+    """replace=True on an empty registration registers with a single PUT.
+
+    Measured live on 2026-12-02 (#723): Netatmo answers such a PUT with 200,
+    registers the URL and sends an activation, so no POST fallback is needed.
+    """
+    server, base_url = wire_server
+    async with ClientSession() as session:
+        auth = _WireAuth(session, base_url=base_url)
+        result = await auth.async_addwebhook(URL_A, replace=True)
+        assert result is WebhookRegistration.REPLACED
+        assert server.urls == [URL_A]
+        assert server.methods == ["PUT"]
+        assert server.activation_count == 1
 
 
 async def test_local_http_failures_do_not_destroy_registration(wire_server):
@@ -194,7 +216,7 @@ async def test_local_http_concurrent_clients_cannot_both_take_over(wire_server):
             auth_b.async_addwebhook(URL_B),
             return_exceptions=True,
         )
-        assert sum(r is None for r in results) == 1
+        assert sum(r is WebhookRegistration.REGISTERED for r in results) == 1
         errors = [r for r in results if isinstance(r, ApiError)]
         assert len(errors) == 1
         assert errors[0].status == 409
@@ -214,7 +236,10 @@ async def test_local_http_simultaneous_same_url_only_activates_once(wire_server)
             first.async_addwebhook(URL_A),
             second.async_addwebhook(URL_A),
         )
-        assert result == [None, None]
+        assert set(result) == {
+            WebhookRegistration.REGISTERED,
+            WebhookRegistration.ALREADY_REGISTERED,
+        }
         assert server.urls == [URL_A]
         assert server.activation_count == 1
         assert server.methods.count("POST") == 2
@@ -240,7 +265,7 @@ async def test_local_http_repeated_competing_registration_never_overwrites(
                 second.async_addwebhook(URL_B),
                 return_exceptions=True,
             )
-            assert sum(r is None for r in results) == 1
+            assert sum(r is WebhookRegistration.REGISTERED for r in results) == 1
             assert sum(isinstance(r, ApiError) for r in results) == 1
             assert server.urls in ([URL_A], [URL_B])
             assert server.activation_count == 1

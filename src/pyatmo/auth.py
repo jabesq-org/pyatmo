@@ -526,7 +526,11 @@ class AbstractAsyncAuth(ABC):
             LOG.debug("addwebhook: %s", resp)
 
     async def async_replace_webhooks(self, webhook_urls: list[str]) -> None:
-        """Replace all registered webhook URLs for the authorized user."""
+        """Replace registered webhooks (maximum one URL per application)."""
+        if len(webhook_urls) > 1:
+            msg = "Netatmo supports only one webhook URL per application"
+            raise ValueError(msg)
+
         try:
             resp = await self.async_put_api_request(
                 endpoint=WEBHOOK_ENDPOINT,

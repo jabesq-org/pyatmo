@@ -403,7 +403,8 @@ only webhook endpoints pyatmo calls. They were measured on 2026-08-15:
 | `POST webhooks/v1` with one already registered | `409`, `{"code":"WH009","message":"webhook limit reached for this application"}` |
 | `POST webhooks/v1` with the **same** URL again | `409`, same body (measured 2026-12-01) |
 | `POST webhooks/v1` with a **different** URL | `409`, same body; the incumbent stays registered (measured 2026-12-01) |
-| `PUT webhooks/v1` with an array of URL objects | `200`, replaces the registration (2026-12-01) |
+| `PUT webhooks/v1` with an array containing one URL object | `200`, replaces the registration (2026-12-01) |
+| `PUT webhooks/v1` with two URL objects | `409` `WH009`; no webhook registered (live-tested 2026-12-01) |
 | `DELETE webhooks/v1`, no body | `200`, the application's webhook is cleared |
 
 The limit is **one webhook per application**, which is what the `409` means. A `POST` never replaces: it is refused when a webhook already
@@ -418,8 +419,10 @@ requested URL, it returns successfully without issuing PUT or DELETE;
 when a different URL is registered, it raises the original conflict without
 deleting or replacing it. A failed GET likewise prevents replacement.
 Explicit replacement uses `async_addwebhook(url, replace=True)`, or
-`async_replace_webhooks(urls)` for a list of URLs, and sends one PUT
-request. Neither path requires a DELETE.
+`async_replace_webhooks(urls)` with at most one URL, and sends one PUT
+request. Passing multiple URLs raises `ValueError` without an API request:
+Netatmo rejects a PUT containing two URLs with 409 `WH009`.
+Neither path requires a DELETE.
 
 The default flow deliberately does not PUT after a matching GET. Without a
 conditional replacement operation, a second client could take over between

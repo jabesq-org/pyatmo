@@ -1379,6 +1379,20 @@ async def test_replace_webhooks_sends_json_array(auth):
     assert posted == deleted == {}
 
 
+async def test_replace_webhooks_rejects_multiple_urls_without_request(auth):
+    """Netatmo rejects a multi-URL PUT with 409 WH009."""
+    posted = _stub(auth, "post")
+    replaced = _stub(auth, "put")
+    deleted = _stub(auth, "delete")
+
+    with pytest.raises(ValueError, match="only one webhook URL"):
+        await auth.async_replace_webhooks(
+            ["https://example.com/one", "https://example.com/two"]
+        )
+
+    assert posted == replaced == deleted == {}
+
+
 async def test_replace_webhooks_timeout_raises_api_error(auth):
     """A replacement timeout is reported as such."""
     _stub(auth, "put", exc=TimeoutError)

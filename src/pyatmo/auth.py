@@ -46,6 +46,7 @@ from pyatmo.helpers import home_suffix
 LOG: logging.Logger = logging.getLogger(__name__)
 
 DEFAULT_TIMEOUT: Final[ClientTimeout] = ClientTimeout(total=20)
+WEBHOOK_LIMIT_REACHED: Final[str] = "WH009"
 
 # Retries to official API on 429 concurrency errors
 MAX_RETRIES = 4  # total attempts
@@ -306,6 +307,43 @@ class AbstractAsyncAuth(ABC):
         before_sleep=before_sleep_log(LOG, logging.DEBUG),
         reraise=True,
     )
+    async def async_put_api_request(
+        self,
+        endpoint: str,
+        base_url: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> ClientResponse:
+        """Wrap async put requests."""
+        return await self.async_put_request(
+            url=(base_url or self.base_url) + endpoint,
+            params=params,
+        )
+
+    async def async_put_request(
+        self,
+        url: str,
+        params: dict[str, Any] | None = None,
+    ) -> ClientResponse:
+        """Wrap async put requests."""
+        access_token: str = await self.get_access_token()
+        headers: dict[str, str] = {AUTHORIZATION_HEADER: f"Bearer {access_token}"}
+        req_args: dict[str, Any] = self.prepare_request_arguments(params)
+
+        async with self.websession.put(
+            url,
+            **req_args,
+            headers=headers,
+            timeout=DEFAULT_TIMEOUT,
+        ) as resp:
+            return await self.process_response(resp, url, params=params)
+
+    @retry(
+        retry=retry_if_exception_type(ApiTooManyRequestError),
+        stop=stop_after_attempt(MAX_RETRIES),
+        wait=_wait_retry_after,
+        before_sleep=before_sleep_log(LOG, logging.DEBUG),
+        reraise=True,
+    )
     async def async_delete_api_request(
         self,
         endpoint: str,
@@ -455,36 +493,50 @@ class AbstractAsyncAuth(ABC):
 
         return resp
 
-    async def async_addwebhook(self, webhook_url: str) -> None:
-        """Register a webhook URL for this application."""
+    async def async_addwebhook(
+        self, webhook_url: str, *, replace: bool = False
+    ) -> None:
+        """Register a webhook without replacing a different URL by default.
+
+        Set replace=True to explicitly replace or reactivate the registration.
+        """
+        if replace:
+            await self.async_replace_webhooks([webhook_url])
+            return
+
         try:
-            resp: ClientResponse = await self._async_post_webhook(webhook_url)
-        except ApiError as exc:
-            if exc.status != CONFLICT_ERROR_CODE:
-                raise
-
-            # One webhook per application: clear the incumbent and try once
-            # more. A second conflict is surfaced rather than retried.
-            try:
-                await self.async_delete_api_request(endpoint=WEBHOOK_ENDPOINT)
-            except TimeoutError as timeout:
-                msg = "Webhook removal during replacement timed out"
-                raise ApiError(msg) from timeout
-
-            resp = await self._async_post_webhook(webhook_url)
-
-        LOG.debug("addwebhook: %s", resp)
-
-    async def _async_post_webhook(self, webhook_url: str) -> ClientResponse:
-        """POST the registration, reporting a timeout as an ApiError."""
-        try:
-            return await self.async_post_api_request(
+            resp = await self.async_post_api_request(
                 endpoint=WEBHOOK_ENDPOINT,
                 params={"json": {"url": webhook_url}},
             )
         except TimeoutError as exc:
-            msg: str = "Webhook registration timed out"
+            msg = "Webhook registration timed out"
             raise ApiError(msg) from exc
+        except ApiError as exc:
+            if exc.status != CONFLICT_ERROR_CODE or exc.code != WEBHOOK_LIMIT_REACHED:
+                raise
+
+            # Leave the incumbent untouched when it is already ours.
+            # A GET followed by PUT would not be safe: another client could
+            # register a different URL in between, and PUT would erase it.
+            # Callers that own the application can opt into replacement.
+            if await self.async_list_webhooks() != [webhook_url]:
+                raise
+        else:
+            LOG.debug("addwebhook: %s", resp)
+
+    async def async_replace_webhooks(self, webhook_urls: list[str]) -> None:
+        """Replace all registered webhook URLs for the authorized user."""
+        try:
+            resp = await self.async_put_api_request(
+                endpoint=WEBHOOK_ENDPOINT,
+                params={"json": [{"url": url} for url in webhook_urls]},
+            )
+        except TimeoutError as exc:
+            msg = "Webhook replacement timed out"
+            raise ApiError(msg) from exc
+
+        LOG.debug("replace_webhooks: %s", resp)
 
     async def async_dropwebhook(self) -> None:
         """Unregister this application's webhook."""

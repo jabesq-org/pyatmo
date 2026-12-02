@@ -385,6 +385,7 @@ _TRANSPORT = {
     "get": "async_get_request",
     "post": "async_post_request",
     "delete": "async_delete_request",
+    "put": "async_put_request",
 }
 
 
@@ -671,11 +672,9 @@ class _RecordingSession:
 async def test_addwebhook_sends_the_url_in_the_body_not_the_query():
     """The registration URL must stay out of the request URL.
 
-    A webhook URL is a capability URL - possession of it is the whole
-    credential. ``async_addwebhook`` finishes with ``LOG.debug("addwebhook:
-    %s", resp)``, and an aiohttp ``ClientResponse`` repr renders the *request*
-    URL, so that debug line is only safe while the webhook URL travels in the
-    JSON body. Moving it to ``params`` would put it in the query string, the
+    A webhook URL is a capability URL. Logging the response is safe only
+    when the webhook URL is transmitted in the JSON request body. Moving
+    it to ``params`` would put it in the query string, the
     response repr and every debug log from there on.
 
     ``test_addwebhook_debug_log_does_not_leak_the_url`` does not cover this:
@@ -696,7 +695,7 @@ async def test_addwebhook_sends_the_url_in_the_body_not_the_query():
 
 
 async def test_addwebhook_debug_log_does_not_leak_the_url(caplog):
-    """The addwebhook debug line renders a response, never the registered URL."""
+    """The registration debug line never exposes a callback capability URL."""
     auth = _Auth(websession=_RecordingSession())
 
     with caplog.at_level(logging.DEBUG, logger="pyatmo.auth"):
@@ -802,17 +801,11 @@ async def test_handle_error_400_code_21_stays_generic(auth):
 
 
 async def test_addwebhook_rejected_url_is_not_an_invalid_home():
-    """A URL Netatmo refuses must not surface as a rejected home.
+    """A webhook error code must never be interpreted as an invalid home ID.
 
-    The legacy ``api/addwebhook`` answered a URL whose host does not resolve
-    with the very same ``400`` + code 21 that ``/homestatus`` answers a
-    rejected home id with (both measured 2026-08-14, against the legacy
-    endpoint; whether ``POST webhooks/v1`` rejects an unresolvable host the
-    same way is assumed, not measured). What this pins does not depend on that:
-    code 21 must not become ``InvalidHomeError`` anywhere, and that pairing is
-    still reachable from ``/homestatus``. A consumer acting on
-    ``InvalidHomeError`` would stop polling a perfectly good home because of a
-    webhook registration mistake.
+    The older webhook API could return generic code 21. The new PUT
+    endpoint returns WH006 for malformed URLs, but generic API errors
+    must still be preserved without transforming them into home errors.
     """
 
     class _Session:
@@ -1159,137 +1152,169 @@ async def test_dropwebhook_timeout_raises_api_error(auth):
         await auth.async_dropwebhook()
 
 
-async def test_addwebhook_posts_json_to_webhooks_v1(auth):
-    """Nothing registered: a single POST with a JSON body."""
+async def test_addwebhook_registers_with_post_without_replacing(auth):
+    """New registration uses POST and never lists, PUTs or DELETEs."""
+    listed = _stub(auth, "get", {"status": "ok", "body": []})
+    deleted = _stub(auth, "delete")
     posted = _stub(auth, "post")
+    replaced = _stub(auth, "put")
 
     await auth.async_addwebhook("https://example.com/hook")
 
     assert posted["url"] == "https://api.netatmo.com/webhooks/v1"
     assert posted["params"] == {"json": {"url": "https://example.com/hook"}}
+    assert listed == deleted == replaced == {}
 
 
-async def test_addwebhook_surfaces_a_failure_after_the_delete_succeeded(auth):
-    """A retry POST that fails after a successful delete reaches the caller unchanged.
+async def test_addwebhook_same_url_conflict_is_a_noop(auth):
+    """An unchanged registration is successful without PUT or DELETE."""
+    conflict = ApiError("409 - webhook limit", status=409, code="WH009")
+    posted = _stub_sequence(auth, "post", [conflict])
+    listed = _stub(
+        auth,
+        "get",
+        {"status": "ok", "body": [{"url": "https://example.com/hook"}]},
+    )
+    replaced = _stub(auth, "put")
+    deleted = _stub(auth, "delete")
 
-    Nothing is rolled back: the old registration is gone and the new one was
-    never made. A plain retry then finds nothing registered, so its first POST
-    succeeds and the call self-heals.
-    """
-    conflict = ApiError("409 - Conflict - limit (WH009)", status=409, code="WH009")
-    failure = ApiError("400 - Bad Request - nope (21)", status=400, code=21)
-    posts = _stub_sequence(auth, "post", [conflict, failure])
+    await auth.async_addwebhook("https://example.com/hook")
+
+    assert len(posted) == 1
+    assert listed["url"] == "https://api.netatmo.com/webhooks/v1"
+    assert replaced == deleted == {}
+
+
+async def test_addwebhook_same_url_cannot_clobber_concurrent_replacement(auth):
+    """The default flow must remain safe even if the GET result is stale."""
+    registered = {"url": "https://example.com/hook"}
+    conflict = ApiError("409 - webhook limit", status=409, code="WH009")
+    _stub(auth, "post", exc=conflict)
+
+    async def racing_get(*_args, **_kwargs):
+        # The GET sees our URL but a second client replaces it immediately.
+        registered["url"] = "https://other.example.com/hook"
+        return MockResponse(
+            {"status": "ok", "body": [{"url": "https://example.com/hook"}]},
+            200,
+        )
+
+    async def racing_put(*_args, **_kwargs):
+        registered["url"] = "https://example.com/hook"
+        return MockResponse({"status": "ok"}, 200)
+
+    auth.async_get_request = racing_get
+    auth.async_put_request = racing_put
+
+    await auth.async_addwebhook("https://example.com/hook")
+
+    assert registered["url"] == "https://other.example.com/hook"
+
+
+@pytest.mark.parametrize(
+    "incumbents",
+    [
+        ["https://other.example.com/callback"],
+        [],
+        [
+            "https://example.com/hook",
+            "https://other.example.com/callback",
+        ],
+    ],
+)
+async def test_addwebhook_different_or_ambiguous_incumbent_is_preserved(
+    auth, incumbents
+):
+    """A conflicting registration is never silently replaced."""
+    conflict = ApiError("409 - webhook limit", status=409, code="WH009")
+    _stub(auth, "post", exc=conflict)
+    _stub(
+        auth,
+        "get",
+        {"status": "ok", "body": [{"url": url} for url in incumbents]},
+    )
+    replaced = _stub(auth, "put")
     deleted = _stub(auth, "delete")
 
     with pytest.raises(ApiError) as exc_info:
         await auth.async_addwebhook("https://example.com/hook")
 
-    assert deleted["url"] == "https://api.netatmo.com/webhooks/v1"
-    assert len(posts) == 2
-    assert exc_info.value.code == 21
+    assert exc_info.value is conflict
+    assert replaced == deleted == {}
 
 
-async def test_addwebhook_delete_timeout_does_not_claim_registration_timed_out(auth):
-    """A timeout removing the incumbent must not be reported as a registration one.
-
-    The retry registration was never attempted, and the delete may well have
-    gone through - so the caller may have been left with no webhook at all, the
-    opposite of what "registration timed out" implies.
-    """
-    conflict = ApiError("409 - Conflict - limit (WH009)", status=409, code="WH009")
-    posts = _stub_sequence(auth, "post", [conflict])
-    _stub(auth, "delete", exc=TimeoutError)
+async def test_addwebhook_conflict_listing_failure_preserves_registration(auth):
+    """An unavailable GET does not authorize replacement."""
+    conflict = ApiError("409 - webhook limit", status=409, code="WH009")
+    listing_failure = ApiError("Webhook listing timed out")
+    _stub(auth, "post", exc=conflict)
+    _stub(auth, "get", exc=listing_failure)
+    replaced = _stub(auth, "put")
+    deleted = _stub(auth, "delete")
 
     with pytest.raises(ApiError) as exc_info:
         await auth.async_addwebhook("https://example.com/hook")
 
-    message = str(exc_info.value).lower()
-    assert "timed out" in message
-    assert "removal" in message
-    assert "registration timed out" not in message
-    assert len(posts) == 1
+    assert exc_info.value is listing_failure
+    assert replaced == deleted == {}
 
 
-async def test_addwebhook_timeout_raises_api_error(auth):
-    """A timeout is still reported as an ApiError, as before.
-
-    The POST is the step that names registration - the removal reports its own
-    timeout, so a caller can tell the two apart.
-    """
-    _stub(auth, "post", exc=TimeoutError)
-
-    with pytest.raises(ApiError, match="registration timed out"):
-        await auth.async_addwebhook("https://example.com/hook")
-
-
-async def test_addwebhook_registers_without_listing_first(auth):
-    """Nothing registered: one POST, and the listing is never consulted."""
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(409, "WH004"), (400, "WH006"), (429, "WH009")],
+)
+async def test_addwebhook_other_errors_do_not_touch_registration(auth, status, code):
+    """Only the documented 409 WH009 conflict triggers a listing."""
+    error = ApiError("Rejected", status=status, code=code)
+    _stub(auth, "post", exc=error)
     listed = _stub(auth, "get", {"status": "ok", "body": []})
+    replaced = _stub(auth, "put")
+    deleted = _stub(auth, "delete")
+
+    with pytest.raises(ApiError) as exc_info:
+        await auth.async_addwebhook("https://example.com/hook")
+
+    assert exc_info.value is error
+    assert listed == replaced == deleted == {}
+
+
+async def test_addwebhook_explicit_replacement_uses_put(auth):
+    """replace=True intentionally replaces, without POST, GET or DELETE."""
     posted = _stub(auth, "post")
-
-    await auth.async_addwebhook("https://example.com/hook")
-
-    assert posted["params"] == {"json": {"url": "https://example.com/hook"}}
-    assert listed == {}
-
-
-async def test_addwebhook_clears_and_retries_on_conflict(auth):
-    """409 means one is already registered: clear it, then register again."""
-    conflict = ApiError("409 - Conflict - limit (WH009)", status=409, code="WH009")
-    posts = _stub_sequence(
-        auth, "post", [conflict, MockResponse({"status": "ok"}, 200)]
-    )
+    listed = _stub(auth, "get", {"status": "ok", "body": []})
     deleted = _stub(auth, "delete")
+    replaced = _stub(auth, "put")
 
-    await auth.async_addwebhook("https://example.com/hook")
+    await auth.async_addwebhook("https://example.com/hook", replace=True)
 
-    assert len(posts) == 2
-    assert deleted["url"] == "https://api.netatmo.com/webhooks/v1"
-    assert posts[1]["params"] == {"json": {"url": "https://example.com/hook"}}
-
-
-async def test_addwebhook_re_registers_the_same_url(auth):
-    """Re-registering an unchanged URL is NOT a no-op.
-
-    The listing reports deliverable hooks, not registered ones, so a hook
-    Netatmo has stopped delivering to still has to be cleared and posted
-    again -- that is the only way to re-arm it.
-    """
-    conflict = ApiError("409 - Conflict - limit (WH009)", status=409, code="WH009")
-    posts = _stub_sequence(
-        auth, "post", [conflict, MockResponse({"status": "ok"}, 200)]
-    )
-    deleted = _stub(auth, "delete")
-
-    await auth.async_addwebhook("https://example.com/hook")
-
-    assert len(posts) == 2
-    assert deleted != {}
+    assert replaced["params"] == {"json": [{"url": "https://example.com/hook"}]}
+    assert posted == listed == deleted == {}
 
 
-async def test_addwebhook_does_not_retry_a_second_conflict(auth):
-    """A conflict surviving the removal is surfaced, not retried forever."""
-    conflict = ApiError("409 - Conflict - limit (WH009)", status=409, code="WH009")
-    posts = _stub_sequence(auth, "post", [conflict, conflict])
-    _stub(auth, "delete")
+async def test_addwebhook_post_timeout_raises_api_error(auth):
+    """An initial POST timeout must not be mistaken for replacement timeout."""
+    _stub(auth, "post", exc=TimeoutError)
+    replaced = _stub(auth, "put")
 
-    with pytest.raises(ApiError) as exc_info:
+    with pytest.raises(ApiError, match="Webhook registration timed out"):
         await auth.async_addwebhook("https://example.com/hook")
 
-    assert exc_info.value.status == 409
-    assert len(posts) == 2
+    assert replaced == {}
 
 
-async def test_addwebhook_surfaces_a_non_conflict_error(auth):
-    """Any other error propagates without touching the registration."""
-    _stub(auth, "post", exc=ApiError("400 - Bad request", status=400, code=21))
+async def test_explicit_replacement_put_failure_is_not_deleted(auth):
+    """A failed explicit replacement propagates without deleting the incumbent."""
+    put_failure = ApiError("Failed to replace", status=503)
+    posted = _stub(auth, "post")
+    listed = _stub(auth, "get", {"status": "ok", "body": []})
+    _stub(auth, "put", exc=put_failure)
     deleted = _stub(auth, "delete")
 
     with pytest.raises(ApiError) as exc_info:
-        await auth.async_addwebhook("https://example.com/hook")
+        await auth.async_addwebhook("https://example.com/hook", replace=True)
 
-    assert exc_info.value.status == 400
-    assert deleted == {}
+    assert exc_info.value is put_failure
+    assert posted == listed == deleted == {}
 
 
 async def test_handle_error_names_the_home_from_a_json_body(auth):
@@ -1339,3 +1364,37 @@ async def test_throttling_error_carries_status_and_code(auth):
 
     assert exc_info.value.status == 403
     assert exc_info.value.code == 26
+
+
+async def test_replace_webhooks_sends_json_array(auth):
+    """Replacement uses a single PUT with the documented array body."""
+    posted = _stub(auth, "post")
+    deleted = _stub(auth, "delete")
+    replaced = _stub(auth, "put")
+
+    await auth.async_replace_webhooks(["https://example.com/hook"])
+
+    assert replaced["url"] == "https://api.netatmo.com/webhooks/v1"
+    assert replaced["params"] == {"json": [{"url": "https://example.com/hook"}]}
+    assert posted == deleted == {}
+
+
+async def test_replace_webhooks_timeout_raises_api_error(auth):
+    """A replacement timeout is reported as such."""
+    _stub(auth, "put", exc=TimeoutError)
+
+    with pytest.raises(ApiError, match="Webhook replacement timed out"):
+        await auth.async_replace_webhooks(["https://example.com/hook"])
+
+
+async def test_replace_webhooks_propagates_api_error(auth):
+    """A rejected replacement must not remove the incumbent registration."""
+    error = ApiError("409 - Conflict", status=409)
+    _stub(auth, "put", exc=error)
+    deleted = _stub(auth, "delete")
+
+    with pytest.raises(ApiError) as exc_info:
+        await auth.async_replace_webhooks(["https://example.com/hook"])
+
+    assert exc_info.value is error
+    assert deleted == {}

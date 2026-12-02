@@ -208,6 +208,7 @@ Two small helpers on `NetatmoDataHandler`:
     @callback
     def set_webhook_state(self, lifecycle: LifecycleStatus | None) -> None:
         """Track webhook availability from a LIFECYCLE result."""
+        # Pushes can arrive out of order; see §9 before trusting a True or False here.
         if lifecycle is LifecycleStatus.ACTIVATION:
             self._webhook = True
         elif lifecycle is LifecycleStatus.DEACTIVATION:
@@ -408,6 +409,20 @@ to replace the existing URL. It sends a single PUT, measured on 2026-12-02:
 `webhook_deletion` and the add a `webhook_activation`, both at once. An earlier observation
 (2026-12-01) that a same-URL PUT produced a fresh activation was not reproduced.
 
+**Drop and add only a registration you own.** Netatmo allows one webhook per application, and
+the DELETE removes the application's existing URL, whoever registered it. Another client sharing
+the application stops receiving events.
+
+**Drop and add is not atomic.** If the add fails, times out or is interrupted, the drop has
+already cleared the registration and the webhook may be absent; a timed-out or interrupted add
+may also have been accepted with the response lost. If another client registers a **different**
+URL in the gap, its URL stays registered and the add raises the 409. If it registers the
+**same** URL, the add returns `WebhookRegistration.ALREADY_REGISTERED` without an error, so it
+looks like success and does not show who registered it. After a failed or timed-out add, check
+`async_list_webhooks()` before deciding: retry the add if the URL is absent, treat it as
+registered if it is listed, otherwise surface the error. The 2026-12-02 run paused 10 s between
+drop and add and saw no code 27.
+
 **An activation is not prompt.** One measured run took ~31 s; Netatmo state that activations
 currently still go through their **legacy delivery system** and were delayed by one to two
 minutes in their own tests. Budget for tens of seconds to a couple of minutes, and never for a
@@ -419,6 +434,20 @@ duplicates, as the replay note under *Authenticating incoming webhook requests* 
 Event types in these runs were inferred from payload size (71 bytes activation, 69 bytes
 deletion) and the order of events, not from opened bodies, and all runs used one throwaway
 application; whether older applications behave the same is unverified.
+
+**Lifecycle pushes can also arrive out of order.** Tolerating duplicates does not give ordering.
+In the 2026-12-02 drop-and-add run the deletion arrived at 13:19:57 and the activation at
+13:20:07 (the add was 10 s after the drop), then the second copy of the deletion at 13:20:26,
+after the activation. A handler that applies `webhook_activation`, `webhook_deletion` and
+`webhook_deactivation` in arrival order, like `set_webhook_state()` in §3, ends with `False`
+although the new URL is registered. The reverse, a delayed activation after a deletion leaving
+`True` with nothing registered, was not observed but follows from the same unordered delivery.
+Do not treat these pushes as an ordered state log, and do not discard one on timing alone: either
+value can be stale. Reconcile with `async_list_webhooks()`: a URL that is not listed is gone,
+whatever the last push said. The listing cannot confirm a `webhook_deactivation`, because it
+shows registration, not delivery (a suspended endpoint stays listed). `webhook_deletion` and
+`webhook_deactivation` both give `lifecycle` `DEACTIVATION`; `result.push_type` tells them apart.
+The measured runs saw a delayed duplicate deletion, never a delayed deactivation.
 
 **Do not build a liveness probe on activations.** A PUT to a different URL, or a drop followed
 by an add, produces a new activation; a same-URL PUT did not (2026-12-02). Either way an

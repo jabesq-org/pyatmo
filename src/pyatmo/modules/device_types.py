@@ -19,6 +19,9 @@ class DeviceType(StrEnum):
     NAC = "NAC"  # Smart AC control
     OTH = "OTH"  # OpenTherm gateway
     OTM = "OTM"  # OpenTherm modulating thermostat
+    NTG = "NTG"  # Thermo Hub (gateway)
+    NTE = "NTE"  # Thermostat Original
+    NTDC = "NTDC"  # Thermo Link (boiler relay)
 
     # Cameras/Security
     NACamDoorTag = "NACamDoorTag"  # Smart Door and Window Sensors
@@ -156,6 +159,7 @@ DEVICE_CATEGORY_MAP: dict[DeviceType, DeviceCategory] = {
     DeviceType.NAC: DeviceCategory.climate,
     DeviceType.NATherm1: DeviceCategory.climate,
     DeviceType.OTM: DeviceCategory.climate,
+    DeviceType.NTE: DeviceCategory.climate,
     DeviceType.NOC: DeviceCategory.camera,
     DeviceType.NOC2: DeviceCategory.camera,
     DeviceType.NPC: DeviceCategory.camera,
@@ -224,6 +228,9 @@ DEVICE_DESCRIPTION_MAP: dict[DeviceType, tuple[str, str]] = {
     DeviceType.NAC: ("Netatmo", "Smart AC Control"),
     DeviceType.OTH: ("Netatmo", "OpenTherm Gateway"),
     DeviceType.OTM: ("Netatmo", "OpenTherm Modulating Thermostat"),
+    DeviceType.NTG: ("Netatmo", "Thermo Hub"),
+    DeviceType.NTE: ("Netatmo", "Thermostat Original"),
+    DeviceType.NTDC: ("Netatmo", "Thermo Link"),
     # Netatmo Cameras/Security
     DeviceType.NOC: ("Netatmo", "Smart Outdoor Camera"),
     DeviceType.NOC2: ("Netatmo", "Outdoor Camera ORIGINAL"),

@@ -1,0 +1,55 @@
+{
+  "status": "ok",
+  "body": {
+    "homes": [
+      {
+        "id": "ntg_home_id",
+        "name": "NTG Test Home",
+        "modules": [
+          {
+            "id": "ntg_hub_id",
+            "type": "NTG",
+            "name": "ThermoHub",
+            "room_id": "ntg_room_id",
+            "modules_bridged": [
+              "ntg_thermostat_id",
+              "ntg_link_id"
+            ]
+          },
+          {
+            "id": "ntg_thermostat_id",
+            "type": "NTE",
+            "name": "Thermostat",
+            "room_id": "ntg_room_id",
+            "bridge": "ntg_hub_id"
+          },
+          {
+            "id": "ntg_link_id",
+            "type": "NTDC",
+            "name": "Thermo Link",
+            "room_id": "ntg_room_id",
+            "bridge": "ntg_hub_id"
+          }
+        ],
+        "rooms": [
+          {
+            "id": "ntg_room_id",
+            "name": "Living Room",
+            "type": "livingroom",
+            "module_ids": [
+              "ntg_hub_id",
+              "ntg_thermostat_id",
+              "ntg_link_id"
+            ]
+          }
+        ],
+        "schedules": [],
+        "persons": []
+      }
+    ],
+    "user": {
+      "email": "ntg@example.com"
+    },
+    "errors": []
+  }
+}

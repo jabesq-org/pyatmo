@@ -24,6 +24,7 @@ from pyatmo.webhook import (
     WebhookEvent,
     WebhookKind,
     WebhookResult,
+    verify_webhook_signature,
 )
 from pyatmo.webrtc import WebRTCStream
 
@@ -51,4 +52,5 @@ __all__: list[str] = [
     "WebhookResult",
     "const",
     "modules",
+    "verify_webhook_signature",
 ]

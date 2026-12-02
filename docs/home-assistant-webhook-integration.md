@@ -139,6 +139,7 @@ queue (`coordinator.py:229`). It does not perform I/O.
 ## 3. Suggested handler shape
 
 ```python
+import pyatmo
 from pyatmo import LifecycleStatus, RefreshScope, WebhookKind
 
 from .coordinator import ACCOUNT, HOME
@@ -148,12 +149,6 @@ async def async_handle_webhook(
     hass: HomeAssistant, webhook_id: str, request: Request
 ) -> None:
     """Handle webhook callback. Must return promptly."""
-    try:
-        data = await request.json()
-    except ValueError as err:
-        _LOGGER.error("Error in data: %s", err)
-        return
-
     entry = next(
         (
             entry
@@ -165,6 +160,22 @@ async def async_handle_webhook(
     if entry is None:
         return
     data_handler = entry.runtime_data
+
+    # Only a personal Netatmo OAuth application exposes its client secret.
+    # Home Assistant Cloud Link does not expose Nabu Casa's signing secret.
+    if data_handler.webhook_signing_secret is not None:
+        if not pyatmo.verify_webhook_signature(
+            await request.read(),
+            data_handler.webhook_signing_secret,
+            request.headers.get("X-Netatmo-secret"),
+        ):
+            return  # Reject before parsing or dispatching
+
+    try:
+        data = await request.json()
+    except ValueError as err:
+        _LOGGER.error("Error in data: %s", err)
+        return
 
     # No I/O, never suspends: safe on the response path.
     result = await data_handler.account.process_webhook(data)
@@ -333,6 +344,36 @@ An empty `touched_ids` with `kind is STATE` is normal, not an error.
   `notify_home_subscribers` does above.
 
 ## 9. Registering a webhook, and telling whether it works
+
+### Authenticating incoming webhook requests
+
+Netatmo signs the exact raw HTTP request body with HMAC-SHA256 using your
+Netatmo developer application's client secret, and sends its lowercase
+hexadecimal signature in the X-Netatmo-secret HTTP header. Verify the raw
+bytes before decoding the JSON, altering the body, logging its contents,
+or dispatching any events.
+
+A consumer with the application secret can use this API:
+
+```python
+raw_body = await request.read()
+signature = request.headers.get("X-Netatmo-secret")
+if not pyatmo.verify_webhook_signature(raw_body, client_secret, signature):
+    return  # Reject unverified events without dispatching them
+
+payload = await request.json()
+```
+
+A valid signature does not prevent replay of the same request. Consumers
+must handle duplicate deliveries idempotently or deduplicate where a
+stable event identifier is available.
+
+Use the application's client secret, not the Netatmo access or refresh
+token. Home Assistant Cloud Link does not expose Nabu Casa's application
+secret to Home Assistant, so that authentication option cannot use the
+client-secret-based verifier directly. A personal OAuth application can
+supply the secret through its application credentials.
+
 
 Netatmo suspends delivery to an endpoint that answers slowly, and never tells you through the
 API. A suspended endpoint still accepts `addwebhook` with a `200` and still appears in the

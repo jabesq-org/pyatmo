@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Added
+
+- Expose `verify_webhook_signature` to authenticate Netatmo webhook payloads against
+  the application secret and the `X-Netatmo-secret` HMAC-SHA256 header.
+
+
 ## [9.9.3] - 2026-12-01
 
 ### Fixed

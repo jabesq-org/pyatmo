@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+## [9.9.4] - 2026-12-02
+
 ### Changed
 
 - `async_addwebhook` no longer deletes whatever webhook is registered when
@@ -686,6 +688,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Fix crash when station name is not contained in the backend data
 
+[9.9.4]: https://github.com/jabesq-org/pyatmo/compare/v9.9.3...v9.9.4
 [9.9.3]: https://github.com/jabesq-org/pyatmo/compare/v9.9.2...v9.9.3
 [9.9.2]: https://github.com/jabesq-org/pyatmo/compare/v9.9.1...v9.9.2
 [9.9.1]: https://github.com/jabesq-org/pyatmo/compare/v9.9.0...v9.9.1

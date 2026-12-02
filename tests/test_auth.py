@@ -1335,11 +1335,12 @@ async def test_explicit_replacement_put_failure_is_not_deleted(auth):
 
 async def test_addwebhook_new_registration_returns_registered(auth):
     """A POST that succeeds reports a fresh registration."""
-    _stub(auth, "post")
+    posted = _stub(auth, "post")
 
     result = await auth.async_addwebhook("https://example.com/hook")
 
     assert result is WebhookRegistration.REGISTERED
+    assert posted["params"] == {"json": {"url": "https://example.com/hook"}}
 
 
 async def test_addwebhook_same_url_conflict_returns_already_registered(auth):
@@ -1349,25 +1350,32 @@ async def test_addwebhook_same_url_conflict_returns_already_registered(auth):
     that needs one has to tell it apart from a fresh registration.
     """
     conflict = ApiError("409 - webhook limit", status=409, code="WH009")
-    _stub(auth, "post", exc=conflict)
-    _stub(
+    posted = _stub(auth, "post", exc=conflict)
+    listed = _stub(
         auth,
         "get",
         {"status": "ok", "body": [{"url": "https://example.com/hook"}]},
     )
+    replaced = _stub(auth, "put")
+    deleted = _stub(auth, "delete")
 
     result = await auth.async_addwebhook("https://example.com/hook")
 
     assert result is WebhookRegistration.ALREADY_REGISTERED
+    # The POST was tried and the registration was read back; nothing changed.
+    assert posted["params"] == {"json": {"url": "https://example.com/hook"}}
+    assert listed
+    assert replaced == deleted == {}
 
 
 async def test_addwebhook_explicit_replacement_returns_replaced(auth):
     """A PUT that succeeds reports a replacement."""
-    _stub(auth, "put")
+    replaced = _stub(auth, "put")
 
     result = await auth.async_addwebhook("https://example.com/hook", replace=True)
 
     assert result is WebhookRegistration.REPLACED
+    assert replaced["params"] == {"json": [{"url": "https://example.com/hook"}]}
 
 
 async def test_addwebhook_replace_with_nothing_registered_sends_only_a_put(auth):

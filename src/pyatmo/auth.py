@@ -40,6 +40,7 @@ from pyatmo.const import (
     TOO_MANY_REQUESTS_ERROR_CODE,
     WEBHOOK_ENDPOINT,
 )
+from pyatmo.enums import WebhookRegistration
 from pyatmo.exceptions import ApiError, ApiThrottlingError, ApiTooManyRequestError
 from pyatmo.helpers import home_suffix
 
@@ -495,10 +496,24 @@ class AbstractAsyncAuth(ABC):
 
     async def async_addwebhook(
         self, webhook_url: str, *, replace: bool = False
-    ) -> None:
+    ) -> WebhookRegistration:
         """Register a webhook without replacing a different URL by default.
 
-        Set replace=True to explicitly replace or reactivate the registration.
+        Set replace=True to explicitly replace the registration.
+
+        Returns how the call ended:
+
+        - REGISTERED: the POST registered the URL.
+        - ALREADY_REGISTERED: the POST got 409 WH009 and the registration is
+          already this URL, so nothing was changed.
+        - REPLACED: replace=True and the PUT succeeded. It is returned whether
+          or not a webhook was registered before; no GET is made to tell.
+
+        The status exists because an already-registered webhook is not
+        re-armed: Netatmo sends no new webhook_activation for it, and a PUT of
+        the same URL does not send one either; only async_dropwebhook followed
+        by async_addwebhook re-arms it (measured 2026-12-02, #723). Callers
+        that need a fresh activation decide on that from ALREADY_REGISTERED.
         """
         if replace:
             try:
@@ -511,7 +526,7 @@ class AbstractAsyncAuth(ABC):
                 raise ApiError(msg) from exc
 
             LOG.debug("replace_webhook: %s", resp)
-            return
+            return WebhookRegistration.REPLACED
 
         try:
             resp = await self.async_post_api_request(
@@ -531,8 +546,11 @@ class AbstractAsyncAuth(ABC):
             # Callers that own the application can opt into replacement.
             if await self.async_list_webhooks() != [webhook_url]:
                 raise
-        else:
-            LOG.debug("addwebhook: %s", resp)
+
+            return WebhookRegistration.ALREADY_REGISTERED
+
+        LOG.debug("addwebhook: %s", resp)
+        return WebhookRegistration.REGISTERED
 
     async def async_dropwebhook(self) -> None:
         """Unregister this application's webhook."""

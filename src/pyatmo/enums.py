@@ -81,6 +81,14 @@ class TemperatureControlMode(StrEnum):
     AUTO = "auto"
 
 
+class WebhookRegistration(StrEnum):
+    """How AbstractAsyncAuth.async_addwebhook ended."""
+
+    REGISTERED = "registered"
+    ALREADY_REGISTERED = "already_registered"
+    REPLACED = "replaced"
+
+
 SCHEDULE_TYPE_MAPPING: dict[TemperatureControlMode, ScheduleType] = {
     TemperatureControlMode.HEATING: ScheduleType.THERM,
     TemperatureControlMode.COOLING: ScheduleType.COOLING,

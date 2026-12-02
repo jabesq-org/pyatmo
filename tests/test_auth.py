@@ -1379,20 +1379,6 @@ async def test_replace_webhooks_sends_json_array(auth):
     assert posted == deleted == {}
 
 
-async def test_replace_webhooks_rejects_multiple_urls_without_request(auth):
-    """Netatmo rejects a multi-URL PUT with 409 WH009."""
-    posted = _stub(auth, "post")
-    replaced = _stub(auth, "put")
-    deleted = _stub(auth, "delete")
-
-    with pytest.raises(ValueError, match="only one webhook URL"):
-        await auth.async_replace_webhooks(
-            ["https://example.com/one", "https://example.com/two"]
-        )
-
-    assert posted == replaced == deleted == {}
-
-
 async def test_replace_webhooks_timeout_raises_api_error(auth):
     """A replacement timeout is reported as such."""
     _stub(auth, "put", exc=TimeoutError)
@@ -1402,13 +1388,15 @@ async def test_replace_webhooks_timeout_raises_api_error(auth):
 
 
 async def test_replace_webhooks_propagates_api_error(auth):
-    """A rejected replacement must not remove the incumbent registration."""
-    error = ApiError("409 - Conflict", status=409)
-    _stub(auth, "put", exc=error)
+    """Forward replacement input and propagate the server's error unchanged."""
+    error = ApiError("Webhook limit reached", status=409, code="WH009")
+    replaced = _stub(auth, "put", exc=error)
     deleted = _stub(auth, "delete")
+    urls = ["https://example.com/one", "https://example.com/two"]
 
     with pytest.raises(ApiError) as exc_info:
-        await auth.async_replace_webhooks(["https://example.com/hook"])
+        await auth.async_replace_webhooks(urls)
 
+    assert replaced["params"] == {"json": [{"url": url} for url in urls]}
     assert exc_info.value is error
     assert deleted == {}

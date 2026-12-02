@@ -13,8 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   return success without mutating it. A different URL is preserved unless
   replacement or reactivation is explicitly requested (`replace=True`).
 - Support single-request replacement through `async_replace_webhooks()`,
-  with a matching bearer-authenticated PUT transport. Reject multiple URLs
-  locally because Netatmo permits only one webhook per application.
+  with a matching bearer-authenticated PUT transport.
 
 
 ## [9.9.3] - 2026-12-01

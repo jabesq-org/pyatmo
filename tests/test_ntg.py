@@ -79,3 +79,53 @@ async def test_async_ntg_modules(async_auth):
     assert room.therm_measured_temperature == 22.4
     assert room.therm_setpoint_temperature == 23
     assert room.heating_power_request == 100
+
+
+async def test_async_ntg_room_therm_set_uses_setstate(async_auth):
+    """A room heated by an NTE is controlled through `setstate`.
+
+    The legacy `setroomthermpoint` endpoint is reserved for NATherm1 and plain NRV
+    rooms; the NTG line is documented as using `setstate` like the BNS.
+    """
+    homesdata = json.loads(load_fixture("homesdata_ntg.json"))
+    homestatus = json.loads(load_fixture(f"homestatus_{HOME_ID}.json"))
+
+    account = pyatmo.AsyncAccount(async_auth)
+
+    with patch(
+        "pyatmo.auth.AbstractAsyncAuth.async_post_api_request",
+        AsyncMock(
+            side_effect=[
+                MockResponse(homesdata, 200),
+                MockResponse(homestatus, 200),
+            ],
+        ),
+    ):
+        await account.async_update_topology()
+        await account.async_update_status(HOME_ID)
+
+    room = account.homes[HOME_ID].rooms[ROOM_ID]
+
+    with patch(
+        "pyatmo.auth.AbstractAsyncAuth.async_post_api_request",
+        AsyncMock(return_value=MockResponse({"status": "ok"}, 200)),
+    ) as mock_post:
+        await room.async_therm_set("manual", temp=21.5)
+
+    mock_post.assert_awaited_once_with(
+        endpoint="api/setstate",
+        params={
+            "json": {
+                "home": {
+                    "id": HOME_ID,
+                    "rooms": [
+                        {
+                            "id": ROOM_ID,
+                            "therm_setpoint_mode": "manual",
+                            "therm_setpoint_temperature": 21.5,
+                        },
+                    ],
+                },
+            },
+        },
+    )

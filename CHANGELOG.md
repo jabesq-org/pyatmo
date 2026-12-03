@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Fixed
+
+- A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
+  overwrites the state the room's first entry just set (seen with the `ntg`
+  scope, where the room holding the Thermo Hub is listed twice) (#732).
+
 ## [9.9.4] - 2026-12-02
 
 ### Changed

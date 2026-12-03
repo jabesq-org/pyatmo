@@ -78,6 +78,7 @@ ALL_SCOPES: list[str] = [
     "read_magellan",  # Legrand Wiring device or Electrical panel products
     "read_mhs1",  # Bticino MyHome Server 1 modules
     "read_mx",  # BTicino Classe 300 EOS
+    "read_ntg",  # Netatmo Thermo Hub heating devices
     "read_presence",  # Netatmo Smart Outdoor Camera
     "read_smarther",  # Smarther with Netatmo thermostat
     "read_smokedetector",  # Smart Smoke Alarm information and events
@@ -91,6 +92,7 @@ ALL_SCOPES: list[str] = [
     "write_magellan",  # Legrand Wiring device or Electrical panel products
     "write_mhs1",  # Bticino MyHome Server 1 modules
     "write_mx",  # BTicino Classe 300 EOS
+    "write_ntg",  # Netatmo Thermo Hub heating devices
     "write_presence",  # Netatmo Smart Outdoor Camera
     "write_smarther",  # Smarther products
     "write_thermostat",  # Netatmo climate products

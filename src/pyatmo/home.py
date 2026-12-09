@@ -259,9 +259,18 @@ class Home:
             # otherwise carry the stale code forward (raw data has no error_code).
             self.modules[module["id"]].error_code = None
 
+        seen_room_ids: set[str] = set()
         for room in data.get("rooms", []):
             has_an_update = True
             room_id = room["id"]
+            if room_id in seen_room_ids and room.keys() == {"id"}:
+                # Seen with the ntg scope: /homestatus lists a room twice, the
+                # second time as a bare {"id": ...}. Room.update() overwrites every
+                # attribute from the payload, so applying it would wipe the state
+                # the first entry just set.
+                LOG.debug("Ignoring bare duplicate status entry for room (%s)", room_id)
+                continue
+            seen_room_ids.add(room_id)
             if room_id in self.rooms:
                 self.rooms[room_id].update(room)
                 # Re-arm the warning: the topology declares this room again, so

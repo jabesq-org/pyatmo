@@ -992,3 +992,57 @@ async def test_known_status_rooms_never_warn(async_home, caplog):
         )
 
     assert _home_warnings(caplog) == []
+
+
+async def test_bare_duplicate_room_status_does_not_wipe_state(async_home):
+    """A bare `{"id"}` repeat of a room in one /homestatus keeps the first entry.
+
+    Seen with the ntg scope: the room holding the Thermo Hub is listed twice.
+    """
+    room_id = next(iter(async_home.rooms))
+
+    await async_home.update(
+        {
+            "home": {
+                "id": async_home.entity_id,
+                "rooms": [
+                    {
+                        "id": room_id,
+                        "reachable": True,
+                        "therm_measured_temperature": 19.8,
+                        "therm_setpoint_temperature": 17,
+                        "therm_setpoint_mode": "home",
+                        "humidity": 49,
+                    },
+                    {"id": room_id},
+                ],
+            },
+        },
+    )
+
+    room = async_home.rooms[room_id]
+    assert room.reachable is True
+    assert room.therm_measured_temperature == 19.8
+    assert room.therm_setpoint_temperature == 17
+    assert room.therm_setpoint_mode == "home"
+    assert room.humidity == 49
+
+
+async def test_lone_bare_room_status_still_resets_the_room(async_home):
+    """A bare `{"id"}` that is not a repeat is applied as before."""
+    room_id = next(iter(async_home.rooms))
+
+    await async_home.update(
+        {
+            "home": {
+                "id": async_home.entity_id,
+                "rooms": [{"id": room_id, "humidity": 49}],
+            },
+        },
+    )
+    assert async_home.rooms[room_id].humidity == 49
+
+    await async_home.update(
+        {"home": {"id": async_home.entity_id, "rooms": [{"id": room_id}]}},
+    )
+    assert async_home.rooms[room_id].humidity is None

@@ -6,6 +6,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from pyatmo import DeviceType, modules
+from pyatmo.home import Home
 from pyatmo.modules.device_types import DEVICE_CATEGORY_MAP, DeviceCategory
 from pyatmo.modules.module import DimmableMixin, ShutterMixin, SwitchMixin
 from tests.common import MockResponse, load_fixture
@@ -102,6 +103,33 @@ async def test_async_switch_NLIS_single_gang_is_exposed(async_home):
             ]
         }
     )
+
+
+@pytest.mark.parametrize("via_status", [False, True], ids=["topology", "status"])
+async def test_async_switch_NLIS_category_follows_room_assignment(
+    async_auth, via_status
+):
+    """Expose an existing single-gang NLIS once it reports a room."""
+    raw_module = {"id": "single-gang", "type": "NLIS"}
+    home = Home(async_auth, {"id": "home", "modules": [raw_module]})
+    module = home.modules["single-gang"]
+    assert module.device_category is None
+
+    with_room = {**raw_module, "room_id": "room"}
+    if via_status:
+        await home.update({"home": {"modules": [with_room]}})
+    else:
+        home.update_topology({"modules": [with_room]})
+
+    assert home.modules["single-gang"] is module
+    assert module.room_id == "room"
+    assert module.device_category == DeviceCategory.switch
+
+    await home.update({"home": {"modules": [raw_module]}})
+    assert module.device_category == DeviceCategory.switch
+
+    home.update_topology({"modules": [{**raw_module, "room_id": None}]})
+    assert module.device_category is None
 
 
 async def test_async_switch_NLIS_follows_parent_unreachable(async_account):

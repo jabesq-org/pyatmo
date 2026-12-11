@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from pyatmo.modules.device_types import DeviceCategory
 from pyatmo.modules.module import (
     BatteryMixin,
     ChargingStationMixin,
@@ -26,6 +27,7 @@ from pyatmo.modules.module import (
 )
 
 if TYPE_CHECKING:
+    from pyatmo.const import RawData
     from pyatmo.home import Home
 
 
@@ -77,15 +79,23 @@ class NLM(Switch):
 
 
 class NLIS(Switch):
-    """Legrand double switch."""
+    """Legrand single- and multi-gang switch."""
 
     def __init__(self, home: Home, module: ModuleT) -> None:
         """Initialize NLIS module."""
         super().__init__(home, module)
-        if not self.is_sub_module and not self.room_id:
-            # Multi-gang switches have a synthetic parent without a room.
-            # Single-gang switches also lack a # suffix, but have a room.
-            self.device_category = None
+        self._update_device_category()
+
+    def update_topology(self, raw_data: RawData) -> None:
+        """Update the switch category after applying topology data."""
+        super().update_topology(raw_data)
+        self._update_device_category()
+
+    def _update_device_category(self) -> None:
+        """Hide the synthetic multi-gang parent, not the actual switches."""
+        self.device_category = (
+            DeviceCategory.switch if self.is_sub_module or self.room_id else None
+        )
 
 
 class NLD(RemoteControlMixin, BatteryMixin):

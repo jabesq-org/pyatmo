@@ -12,6 +12,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
   overwrites the state the room's first entry just set (seen with the `ntg`
   scope, where the room holding the Thermo Hub is listed twice) (#732).
+- The Legrand NLT and NLD wireless remotes now keep the `battery_state` and
+  `battery_level` that `/homestatus` and `device_event` webhooks report, and
+  expose the `battery` feature; the battery fields were never initialised, so
+  the values were dropped.
 
 ## [9.9.4] - 2026-12-02
 

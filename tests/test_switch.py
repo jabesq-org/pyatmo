@@ -22,6 +22,24 @@ async def test_async_switch_NLP(async_home):
     assert module.power == 0
 
 
+@pytest.mark.parametrize(
+    ("module_id", "device_type", "battery_state", "battery_level"),
+    [
+        ("12:34:56:80:00:c3:69:3c", DeviceType.NLT, "full", 3300),
+        ("12:34:56:80:00:c3:69:3e", DeviceType.NLD, "medium", 2500),
+    ],
+)
+async def test_legrand_remote_battery(
+    async_home, module_id, device_type, battery_state, battery_level
+):
+    """NLT and NLD remotes keep the battery data /homestatus reports."""
+    module = async_home.modules[module_id]
+    assert module.device_type == device_type
+    assert module.battery_state == battery_state
+    assert module.battery_level == battery_level
+    assert "battery" in module.features
+
+
 async def test_offload_meters(async_home):
     """offload_meters (smart-shedder ids) are parsed on offload modules."""
     module = async_home.modules["12:34:56:80:00:12:ac:f2"]

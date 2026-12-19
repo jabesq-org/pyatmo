@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
   overwrites the state the room's first entry just set (seen with the `ntg`
   scope, where the room holding the Thermo Hub is listed twice) (#732).
+- A room's device types, features and climate type are recomputed on every
+  topology update, so a module removed from a room or moved to another one no
+  longer leaves its device type behind (#731).
 
 ## [9.9.4] - 2026-12-02
 

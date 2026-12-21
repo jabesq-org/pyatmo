@@ -67,6 +67,7 @@ class DeviceType(StrEnum):
     NLPT = "NLPT"  # Connected latching relay / Telerupt
     NLT = "NLT"  # Remote control
     NLV = "NLV"  # Legrand / BTicino shutters
+    NLIV = "NLIV"  # Legrand shutter switch
     NLAO = "NLAO"  # Legrand wireless batteryless light switch
     NLUO = "NLUO"  # Legrand Plug-In dimmer switch
     NLUI = "NLUI"  # Legrand In-Wall ON/OFF switch
@@ -169,6 +170,7 @@ DEVICE_CATEGORY_MAP: dict[DeviceType, DeviceCategory] = {
     DeviceType.NAModule4: DeviceCategory.weather,
     DeviceType.NHC: DeviceCategory.air_care,
     DeviceType.NLV: DeviceCategory.shutter,
+    DeviceType.NLIV: DeviceCategory.shutter,
     DeviceType.NLLV: DeviceCategory.shutter,
     DeviceType.NLLM: DeviceCategory.shutter,
     DeviceType.NBR: DeviceCategory.shutter,
@@ -257,6 +259,7 @@ DEVICE_DESCRIPTION_MAP: dict[DeviceType, tuple[str, str]] = {
     DeviceType.NLL: ("Legrand", "Italian light switch with neutral"),
     DeviceType.NLLF: ("Legrand", "Centralized ventilation device"),
     DeviceType.NLV: ("Legrand/BTicino", "Shutters"),
+    DeviceType.NLIV: ("Legrand/BTicino", "Shutters"),
     DeviceType.NLLV: ("Legrand/BTicino", "Shutters"),
     DeviceType.NLLM: ("Legrand/BTicino", "Shutters"),
     DeviceType.NLPO: ("Legrand", "Connected Contactor"),

@@ -100,6 +100,10 @@ class NLV(FirmwareMixin, ShutterMixin, Module):
     """Legrand / BTicino shutters."""
 
 
+class NLIV(FirmwareMixin, ShutterMixin, Module):
+    """Legrand shutter switch."""
+
+
 class NLLV(FirmwareMixin, ShutterMixin, Module):
     """Legrand / BTicino shutters."""
 

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Added
+
+- Legrand `NLIV` shutter switches are supported like `NLV` instead of being
+  logged as unknown and dropped (#697).
+
 ### Fixed
 
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer

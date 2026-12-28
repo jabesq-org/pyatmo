@@ -1336,7 +1336,8 @@ class EnergyHistoryMixin(EntityBase):
         filters: str = self._get_energy_filers()
 
         params = {
-            "device_id": self.bridge,
+            # A gateway has no bridge: it is the device that is asked.
+            "device_id": self.bridge or self.entity_id,
             "module_id": self.entity_id,
             "scale": interval.value,
             "type": filters,

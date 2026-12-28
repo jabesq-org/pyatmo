@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Added
+
+- Energy history for the Legrand gateway (`NLG`). Some installations record the
+  whole-home energy under the gateway, while the meter bridged to it returns no
+  measures.
+
 ### Fixed
 
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer

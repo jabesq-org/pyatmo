@@ -139,3 +139,27 @@ async def test_disconnected_main_bridge(mock_home_status, async_account_multi):
 
     with pytest.raises(ApiHomeReachabilityError):
         await async_account_multi.async_update_status(home_id)
+
+
+async def test_gateway_energy_history(async_home):
+    """The gateway is asked for its own measures, as device and as module."""
+    gateway = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLG
+    )
+    assert isinstance(gateway, EnergyHistoryMixin)
+    body = [{"beg_time": 1800, "step_time": 3600, "value": [[None, 100], [None, 250]]}]
+
+    with patch.object(
+        async_home.auth,
+        "async_post_api_request",
+        return_value=MockResponse({"body": body}, 200),
+    ) as request:
+        await gateway.async_update_measures(start_time=0, end_time=7200)
+
+    params = request.call_args.kwargs["params"]
+    assert params["device_id"] == gateway.entity_id
+    assert params["module_id"] == gateway.entity_id
+    assert [item["Wh"] for item in gateway.historical_data] == [100, 250]
+    assert gateway.sum_energy_elec == 350

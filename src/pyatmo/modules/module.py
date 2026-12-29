@@ -1150,6 +1150,8 @@ class EnergyHistoryMixin(EntityBase):
         self.in_reset = False
 
         if len(hist_good_vals) == 0:
+            # Do not keep the readings of an earlier range next to zero totals.
+            self.historical_data = []
             # nothing has been updated or changed it can nearly be seen as an error, but the api is answering correctly
             # so we probably have to reset to 0 anyway as it means there were no exisitng
             # historical data for this time range

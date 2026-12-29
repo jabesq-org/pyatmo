@@ -163,3 +163,22 @@ async def test_gateway_energy_history(async_home):
     assert params["module_id"] == gateway.entity_id
     assert [item["Wh"] for item in gateway.historical_data] == [100, 250]
     assert gateway.sum_energy_elec == 350
+
+
+async def test_empty_answer_clears_history(async_home):
+    """An answer without values leaves no readings of the range before it."""
+    gateway = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLG
+    )
+    full = [{"beg_time": 1800, "step_time": 3600, "value": [[None, 100]]}]
+
+    for body, expected in ((full, 1), ([], 0)):
+        with patch.object(
+            async_home.auth,
+            "async_post_api_request",
+            return_value=MockResponse({"body": body}, 200),
+        ):
+            await gateway.async_update_measures(start_time=0, end_time=3600)
+        assert len(gateway.historical_data) == expected

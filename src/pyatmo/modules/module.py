@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from enum import Enum
 import logging
@@ -1027,6 +1028,7 @@ class EnergyHistoryMixin(EntityBase):
         self.sum_energy_elec_off_peak: float = 0.0
         self._anchor_for_power_adjustment: float | None = None
         self.in_reset: bool = False
+        self._measures_lock = asyncio.Lock()
 
     def reset_measures(
         self,
@@ -1108,18 +1110,23 @@ class EnergyHistoryMixin(EntityBase):
     ) -> None:
         """Update historical data."""
 
+        # One read at a time, so an older answer cannot replace a newer one.
+        async with self._measures_lock:
+            await self._async_update_measures(start_time, end_time, interval, days)
+
+    async def _async_update_measures(
+        self,
+        start_time: int | None,
+        end_time: int | None,
+        interval: MeasureInterval,
+        days: int,
+    ) -> None:
         if end_time is None:
             end_time = int(datetime.now().timestamp())
 
         if start_time is None:
             end = datetime.fromtimestamp(end_time)
             start_time = int((end - timedelta(days=days)).timestamp())
-
-        prev_start_time = self.start_time
-        prev_end_time = self.end_time
-
-        self.start_time = start_time
-        self.end_time = end_time
 
         # the legrand/netatmo handling of start and endtime is very peculiar
         # for 30mn/1h/3h intervals : in fact the starts is asked_start + intervals/2 !
@@ -1138,6 +1145,12 @@ class EnergyHistoryMixin(EntityBase):
             delta_range,
             raw_data,
         )
+
+        # Set only now: a failed read keeps the old range with the old readings.
+        prev_start_time = self.start_time
+        prev_end_time = self.end_time
+        self.start_time = start_time
+        self.end_time = end_time
 
         prev_sum_energy_elec = self.sum_energy_elec
         self.sum_energy_elec = 0.0

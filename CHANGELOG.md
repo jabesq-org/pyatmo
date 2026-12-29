@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Energy history: overlapping `async_update_measures` calls on one module now run
+  one after the other, and a failed call no longer changes `start_time` and
+  `end_time` while the earlier readings are kept.
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
   overwrites the state the room's first entry just set (seen with the `ntg`
   scope, where the room holding the Thermo Hub is listed twice) (#732).

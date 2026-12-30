@@ -38,7 +38,7 @@ class NLG(FirmwareMixin, OffloadMixin, WifiMixin, Module):
     """Legrand gateway."""
 
 
-class NLT(RemoteControlMixin, BatteryMixin):
+class NLT(BatteryMixin, RemoteControlMixin):
     """Legrand global remote control...but also wireless switch, like NLD."""
 
 
@@ -98,7 +98,7 @@ class NLIS(Switch):
         )
 
 
-class NLD(RemoteControlMixin, BatteryMixin):
+class NLD(BatteryMixin, RemoteControlMixin):
     """Legrand Double On/Off dimmer remote. Wireless 2 button switch light."""
 
 

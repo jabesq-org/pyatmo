@@ -9,14 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Support the Netatmo Thermo Hub (NTG), Thermostat Original (NTE) and Thermo Link
+  (NTDC), and request the `read_ntg`/`write_ntg` scopes (#698)
 - Legrand `NLIV` shutter switches are supported like `NLV` instead of being
   logged as unknown and dropped (#697).
 
 ### Fixed
 
+- Single-gang Legrand NLIS switches (no `#` suffix, but a `room_id`) are no longer hidden: their `device_category` is now only cleared for the synthetic parent of a multi-gang switch (#696).
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
   overwrites the state the room's first entry just set (seen with the `ntg`
   scope, where the room holding the Thermo Hub is listed twice) (#732).
+- The Legrand NLLF ventilation controller can now retrieve its energy history;
+  the energy fields were never initialised, so `async_update_measures` raised
+  `AttributeError`.
+- Energy history: `interval` now holds the interval of the last successful
+  `async_update_measures` call; it was always `None`.
 
 ## [9.9.4] - 2026-12-02
 

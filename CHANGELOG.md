@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [unreleased]
 
+### Added
+
+- Support the Netatmo Thermo Hub (NTG), Thermostat Original (NTE) and Thermo Link
+  (NTDC), and request the `read_ntg`/`write_ntg` scopes (#698)
+
 ### Fixed
 
 - Single-gang Legrand NLIS switches (no `#` suffix, but a `room_id`) are no longer hidden: their `device_category` is now only cleared for the synthetic parent of a multi-gang switch (#696).

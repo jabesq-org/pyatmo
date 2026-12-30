@@ -164,6 +164,11 @@ class Room(NetatmoBase):
     def evaluate_device_type(self) -> None:
         """Evaluate the device type of the room."""
 
+        # Recompute from the current modules: a module removed from the room
+        # or moved to another one must not keep its device type or climate type.
+        self.device_types = set()
+        self.features = set()
+        self.climate_type = None
         self.support_pilot_wire = False
         for module in self.modules.values():
             self.device_types.add(module.device_type)

@@ -1046,3 +1046,34 @@ async def test_lone_bare_room_status_still_resets_the_room(async_home):
         {"home": {"id": async_home.entity_id, "rooms": [{"id": room_id}]}},
     )
     assert async_home.rooms[room_id].humidity is None
+
+
+async def test_room_topology_update_drops_removed_device_types(async_home):
+    """A module that leaves a room no longer sets its device type or climate type."""
+    livingroom = async_home.rooms["2746182631"]
+    assert livingroom.climate_type == DeviceType.NATherm1
+
+    livingroom.update_topology({"name": "Livingroom", "module_ids": []})
+
+    assert livingroom.device_types == set()
+    assert livingroom.features == set()
+    assert livingroom.climate_type is None
+
+
+async def test_room_topology_update_recomputes_climate_type(async_home):
+    """Replacing the climate module recomputes the room's climate type."""
+    entrada = async_home.rooms["2833524037"]
+    assert entrada.climate_type == DeviceType.NRV
+
+    entrada.update_topology(
+        {
+            "name": "Entrada",
+            "module_ids": [
+                "12:34:56:00:01:01:01:b6#1",
+                "12:34:56:00:01:01:01:b6#2",
+            ],
+        },
+    )
+
+    assert entrada.device_types == {DeviceType.NLIS}
+    assert entrada.climate_type is None

@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Single-gang Legrand NLIS switches (no `#` suffix, but a `room_id`) are no longer hidden: their `device_category` is now only cleared for the synthetic parent of a multi-gang switch (#696).
+- A room's device types, features and climate type are recomputed on every
+  topology update, so a module removed from a room or moved to another one no
+  longer leaves its device type behind (#731).
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
   overwrites the state the room's first entry just set (seen with the `ntg`
   scope, where the room holding the Thermo Hub is listed twice) (#732).

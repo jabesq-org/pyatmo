@@ -11,6 +11,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Support the Netatmo Thermo Hub (NTG), Thermostat Original (NTE) and Thermo Link
   (NTDC), and request the `read_ntg`/`write_ntg` scopes (#698)
+- Legrand `NLIV` shutter switches are supported like `NLV` instead of being
+  logged as unknown and dropped (#697).
 
 ### Fixed
 

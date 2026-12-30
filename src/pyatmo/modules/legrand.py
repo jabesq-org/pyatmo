@@ -148,7 +148,7 @@ class NLUO(Dimmer):
     """Legrand NLUO device stub."""
 
 
-class NLLF(Fan, PowerMixin, EnergyHistoryMixin):
+class NLLF(EnergyHistoryMixin, Fan):
     """Legrand NLLF fan/ventilation device."""
 
 

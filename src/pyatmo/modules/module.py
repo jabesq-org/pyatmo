@@ -1143,6 +1143,7 @@ class EnergyHistoryMixin(EntityBase):
         self.sum_energy_elec = 0.0
         self.sum_energy_elec_peak = 0.0
         self.sum_energy_elec_off_peak = 0.0
+        self.interval = interval
 
         # no data at all: we know nothing for the end: best guess, it is the start
         self._anchor_for_power_adjustment = start_time

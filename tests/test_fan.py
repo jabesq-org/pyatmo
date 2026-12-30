@@ -3,6 +3,7 @@
 from unittest.mock import AsyncMock, patch
 
 from pyatmo import DeviceType
+from pyatmo.modules.module import MeasureInterval
 from tests.common import MockResponse
 
 
@@ -45,3 +46,4 @@ async def test_async_fan_NLLF_energy_history(async_home):
 
     assert [entry["Wh"] for entry in module.historical_data] == [10, 12]
     assert module.sum_energy_elec == 22
+    assert module.interval == MeasureInterval.HOUR

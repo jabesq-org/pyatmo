@@ -9,18 +9,40 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Support the Netatmo Thermo Hub (NTG), Thermostat Original (NTE) and Thermo Link
+  (NTDC), and request the `read_ntg`/`write_ntg` scopes (#698)
+- Legrand `NLIV` shutter switches are supported like `NLV` instead of being
+  logged as unknown and dropped (#697).
 - Energy history for the Legrand gateway (`NLG`). Some installations record the
   whole-home energy under the gateway, while the meter bridged to it returns no
   measures.
+
+### Changed
+
+- Energy history requests for modules without a bridge, such as the `NLE`, now
+  send the module's own id as `device_id`; they sent none before.
 
 ### Fixed
 
 - Energy history: overlapping `async_update_measures` calls on one module now run
   one after the other, and a failed call no longer changes `start_time` and
   `end_time` while the earlier readings are kept.
+- Single-gang Legrand NLIS switches (no `#` suffix, but a `room_id`) are no longer hidden: their `device_category` is now only cleared for the synthetic parent of a multi-gang switch (#696).
+- A room's device types, features and climate type are recomputed on every
+  topology update, so a module removed from a room or moved to another one no
+  longer leaves its device type behind (#731).
 - A bare `{"id": ...}` repeat of a room within one `/homestatus` response no longer
   overwrites the state the room's first entry just set (seen with the `ntg`
   scope, where the room holding the Thermo Hub is listed twice) (#732).
+- The Legrand NLLF ventilation controller can now retrieve its energy history;
+  the energy fields were never initialised, so `async_update_measures` raised
+  `AttributeError`.
+- Energy history: `interval` now holds the interval of the last successful
+  `async_update_measures` call; it was always `None`.
+- The Legrand NLT and NLD wireless remotes now keep the `battery_state` and
+  `battery_level` that `/homestatus` and `device_event` webhooks report, and
+  expose the `battery` feature; the battery fields were never initialised, so
+  the values were dropped.
 
 ## [9.9.4] - 2026-12-02
 

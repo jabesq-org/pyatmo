@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, patch
 import anyio
 
 from pyatmo import DeviceType
-from tests.common import MockResponse
+from pyatmo.modules.device_types import DeviceCategory
+from tests.common import MockResponse, load_fixture
 
 
 async def test_async_shutter_NBR(async_home):
@@ -173,3 +174,40 @@ async def test_async_shutter_returns_false_on_setstate_body_errors(async_home, c
             "ok",
             response["body"]["errors"],
         )
+
+
+async def test_async_shutter_NLIV_is_not_dropped(async_account, caplog):
+    """A Legrand NLIV shutter switch in the topology becomes a shutter module.
+
+    The type used to be missing, so pyatmo logged "NLIV device is unknown" and
+    dropped the module.
+    """
+    home_id = "91763b24c43d3e344f424e8b"
+    module_id = "12:34:56:00:01:01:01:c1"
+    homesdata = json.loads(load_fixture("homesdata.json"))
+    home = next(h for h in homesdata["body"]["homes"] if h["id"] == home_id)
+    home["modules"].append(
+        {
+            "id": module_id,
+            "type": "NLIV",
+            "name": "NLIV",
+            "setup_date": 1673019934,
+            "room_id": "1002003001",
+            "bridge": "12:34:56:80:60:40",
+            "appliance_type": "rolling_shutter",
+        },
+    )
+
+    with (
+        caplog.at_level(logging.WARNING),
+        patch(
+            "pyatmo.auth.AbstractAsyncAuth.async_post_api_request",
+            AsyncMock(return_value=MockResponse(homesdata, 200)),
+        ),
+    ):
+        await async_account.async_update_topology()
+
+    assert "NLIV device is unknown" not in caplog.text
+    module = async_account.homes[home_id].modules[module_id]
+    assert module.device_type == DeviceType.NLIV
+    assert module.device_category == DeviceCategory.shutter

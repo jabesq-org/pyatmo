@@ -164,6 +164,28 @@ async def test_gateway_energy_history(async_home):
     assert params["module_id"] == gateway.entity_id
     assert [item["Wh"] for item in gateway.historical_data] == [100, 250]
     assert gateway.sum_energy_elec == 350
+    assert "_measures_lock" not in gateway.features
+
+
+async def test_energy_read_without_bridge_names_the_module(async_home):
+    """A module with no bridge, such as the main NLE, is asked as its own device."""
+    module = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLE and module.bridge is None
+    )
+    body = [{"beg_time": 1800, "step_time": 3600, "value": [[100, None]]}]
+
+    with patch.object(
+        async_home.auth,
+        "async_post_api_request",
+        return_value=MockResponse({"body": body}, 200),
+    ) as request:
+        await module.async_update_measures(start_time=0, end_time=3600)
+
+    params = request.call_args.kwargs["params"]
+    assert params["device_id"] == module.entity_id
+    assert params["module_id"] == module.entity_id
 
 
 async def test_empty_answer_clears_history(async_home):

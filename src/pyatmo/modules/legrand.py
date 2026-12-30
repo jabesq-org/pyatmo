@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from pyatmo.modules.device_types import DeviceCategory
 from pyatmo.modules.module import (
     BatteryMixin,
     ChargingStationMixin,
@@ -26,6 +27,7 @@ from pyatmo.modules.module import (
 )
 
 if TYPE_CHECKING:
+    from pyatmo.const import RawData
     from pyatmo.home import Home
 
 
@@ -40,7 +42,7 @@ class NLG(FirmwareMixin, OffloadMixin, WifiMixin, EnergyHistoryMixin, Module):
     """
 
 
-class NLT(RemoteControlMixin, BatteryMixin):
+class NLT(BatteryMixin, RemoteControlMixin):
     """Legrand global remote control...but also wireless switch, like NLD."""
 
 
@@ -81,18 +83,26 @@ class NLM(Switch):
 
 
 class NLIS(Switch):
-    """Legrand double switch."""
+    """Legrand single- and multi-gang switch."""
 
     def __init__(self, home: Home, module: ModuleT) -> None:
         """Initialize NLIS module."""
         super().__init__(home, module)
-        if not self.is_sub_module:
-            # This is a workaround for the fact the this module type has three entries in the API
-            # but one of them is not a light switch
-            self.device_category = None
+        self._update_device_category()
+
+    def update_topology(self, raw_data: RawData) -> None:
+        """Update the switch category after applying topology data."""
+        super().update_topology(raw_data)
+        self._update_device_category()
+
+    def _update_device_category(self) -> None:
+        """Hide the synthetic multi-gang parent, not the actual switches."""
+        self.device_category = (
+            DeviceCategory.switch if self.is_sub_module or self.room_id else None
+        )
 
 
-class NLD(RemoteControlMixin, BatteryMixin):
+class NLD(BatteryMixin, RemoteControlMixin):
     """Legrand Double On/Off dimmer remote. Wireless 2 button switch light."""
 
 
@@ -102,6 +112,10 @@ class NLL(Switch):
 
 class NLV(FirmwareMixin, ShutterMixin, Module):
     """Legrand / BTicino shutters."""
+
+
+class NLIV(FirmwareMixin, ShutterMixin, Module):
+    """Legrand shutter switch."""
 
 
 class NLLV(FirmwareMixin, ShutterMixin, Module):
@@ -152,7 +166,7 @@ class NLUO(Dimmer):
     """Legrand NLUO device stub."""
 
 
-class NLLF(Fan, PowerMixin, EnergyHistoryMixin):
+class NLLF(EnergyHistoryMixin, Fan):
     """Legrand NLLF fan/ventilation device."""
 
 

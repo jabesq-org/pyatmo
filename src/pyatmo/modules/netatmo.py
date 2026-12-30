@@ -85,6 +85,18 @@ class OTM(FirmwareMixin, RfMixin, BatteryMixin, BoilerMixin, Module):
     """Class to represent a Netatmo OTM."""
 
 
+class NTG(FirmwareMixin, WifiMixin, Module):
+    """Class to represent a Netatmo Thermo Hub (NTG)."""
+
+
+class NTE(FirmwareMixin, BatteryMixin, BoilerMixin, Module):
+    """Class to represent a Netatmo Thermostat Original (NTE)."""
+
+
+class NTDC(FirmwareMixin, BoilerMixin, Module):
+    """Class to represent a Netatmo Thermo Link (NTDC)."""
+
+
 class NACamera(HLSCameraMixin, Camera):
     """Class to represent a Netatmo NACamera."""
 

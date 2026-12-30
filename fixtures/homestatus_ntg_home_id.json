@@ -1,0 +1,48 @@
+{
+  "status": "ok",
+  "body": {
+    "home": {
+      "id": "ntg_home_id",
+      "modules": [
+        {
+          "id": "ntg_hub_id",
+          "type": "NTG",
+          "firmware_revision": 1020,
+          "wifi_strength": 56,
+          "reachable": true
+        },
+        {
+          "id": "ntg_thermostat_id",
+          "type": "NTE",
+          "bridge": "ntg_hub_id",
+          "battery_state": "full",
+          "battery_level": 4800,
+          "firmware_revision": 1002,
+          "reachable": true,
+          "boiler_status": true
+        },
+        {
+          "id": "ntg_link_id",
+          "type": "NTDC",
+          "bridge": "ntg_hub_id",
+          "firmware_revision": 14,
+          "reachable": true,
+          "boiler_status": true
+        }
+      ],
+      "rooms": [
+        {
+          "id": "ntg_room_id",
+          "reachable": true,
+          "anticipating": false,
+          "heating_power_request": 100,
+          "open_window": false,
+          "therm_measured_temperature": 22.4,
+          "therm_setpoint_temperature": 23,
+          "therm_setpoint_mode": "home"
+        }
+      ]
+    },
+    "errors": []
+  }
+}

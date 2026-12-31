@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock, patch
 import anyio
 
 from pyatmo import DeviceType
-from pyatmo.modules.device_types import DeviceCategory
+from pyatmo.modules.device_types import DEVICE_CATEGORY_MAP, DeviceCategory
 from tests.common import MockResponse, load_fixture
 
 
@@ -211,3 +211,8 @@ async def test_async_shutter_NLIV_is_not_dropped(async_account, caplog):
     module = async_account.homes[home_id].modules[module_id]
     assert module.device_type == DeviceType.NLIV
     assert module.device_category == DeviceCategory.shutter
+
+
+def test_nbs_shutter_device_category():
+    """Test that Bubendorff swing shutters are categorized as shutters."""
+    assert DEVICE_CATEGORY_MAP.get(DeviceType.NBS) == DeviceCategory.shutter

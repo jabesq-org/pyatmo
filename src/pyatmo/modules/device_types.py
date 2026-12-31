@@ -179,6 +179,7 @@ DEVICE_CATEGORY_MAP: dict[DeviceType, DeviceCategory] = {
     DeviceType.NLLM: DeviceCategory.shutter,
     DeviceType.NBR: DeviceCategory.shutter,
     DeviceType.NBO: DeviceCategory.shutter,
+    DeviceType.NBS: DeviceCategory.shutter,
     DeviceType.NXO: DeviceCategory.shutter,
     DeviceType.NXS: DeviceCategory.sensor,
     DeviceType.NLP: DeviceCategory.switch,

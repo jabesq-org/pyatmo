@@ -1,5 +1,6 @@
 """Define tests for energy module."""
 
+import asyncio
 import datetime as dt
 import json
 from unittest.mock import patch
@@ -8,7 +9,7 @@ import anyio
 import pytest
 import time_machine
 
-from pyatmo import ApiHomeReachabilityError, DeviceType
+from pyatmo import ApiError, ApiHomeReachabilityError, DeviceType
 from pyatmo.modules.module import EnergyHistoryMixin, MeasureInterval
 from tests.common import MockResponse
 
@@ -139,3 +140,132 @@ async def test_disconnected_main_bridge(mock_home_status, async_account_multi):
 
     with pytest.raises(ApiHomeReachabilityError):
         await async_account_multi.async_update_status(home_id)
+
+
+async def test_gateway_energy_history(async_home):
+    """The gateway is asked for its own measures, as device and as module."""
+    gateway = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLG
+    )
+    assert isinstance(gateway, EnergyHistoryMixin)
+    body = [{"beg_time": 1800, "step_time": 3600, "value": [[None, 100], [None, 250]]}]
+
+    with patch.object(
+        async_home.auth,
+        "async_post_api_request",
+        return_value=MockResponse({"body": body}, 200),
+    ) as request:
+        await gateway.async_update_measures(start_time=0, end_time=7200)
+
+    params = request.call_args.kwargs["params"]
+    assert params["device_id"] == gateway.entity_id
+    assert params["module_id"] == gateway.entity_id
+    assert [item["Wh"] for item in gateway.historical_data] == [100, 250]
+    assert gateway.sum_energy_elec == 350
+    assert "_measures_lock" not in gateway.features
+
+
+async def test_energy_read_without_bridge_names_the_module(async_home):
+    """A module with no bridge, such as the main NLE, is asked as its own device."""
+    module = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLE and module.bridge is None
+    )
+    body = [{"beg_time": 1800, "step_time": 3600, "value": [[100, None]]}]
+
+    with patch.object(
+        async_home.auth,
+        "async_post_api_request",
+        return_value=MockResponse({"body": body}, 200),
+    ) as request:
+        await module.async_update_measures(start_time=0, end_time=3600)
+
+    params = request.call_args.kwargs["params"]
+    assert params["device_id"] == module.entity_id
+    assert params["module_id"] == module.entity_id
+
+
+async def test_empty_answer_clears_history(async_home):
+    """An answer without values leaves no readings of the range before it."""
+    gateway = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLG
+    )
+    full = [{"beg_time": 1800, "step_time": 3600, "value": [[None, 100]]}]
+
+    for body, expected in ((full, 1), ([], 0)):
+        with patch.object(
+            async_home.auth,
+            "async_post_api_request",
+            return_value=MockResponse({"body": body}, 200),
+        ):
+            await gateway.async_update_measures(start_time=0, end_time=3600)
+        assert len(gateway.historical_data) == expected
+
+
+async def test_overlapping_reads_keep_the_newer_one(async_home):
+    """An older read that answers late does not replace a newer one."""
+    gateway = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLG
+    )
+    release_older = asyncio.Event()
+
+    async def answer(*_, params, **__):
+        if params["date_begin"] == 0:
+            await release_older.wait()
+        value = 100 if params["date_begin"] == 0 else 250
+        body = [{"beg_time": params["date_begin"] + 1800, "value": [[value]]}]
+        return MockResponse({"body": body}, 200)
+
+    with patch.object(async_home.auth, "async_post_api_request", side_effect=answer):
+        older = asyncio.create_task(
+            gateway.async_update_measures(start_time=0, end_time=3600)
+        )
+        newer = asyncio.create_task(
+            gateway.async_update_measures(start_time=3600, end_time=7200)
+        )
+        for _ in range(10):
+            await asyncio.sleep(0)
+        release_older.set()
+        await asyncio.gather(older, newer)
+
+    assert (gateway.start_time, gateway.end_time) == (3600, 7200)
+    assert [item["Wh"] for item in gateway.historical_data] == [250]
+    assert gateway.sum_energy_elec == 250
+
+
+async def test_failed_read_keeps_the_old_range(async_home):
+    """A read that fails does not relabel the readings it left in place."""
+    gateway = next(
+        module
+        for module in async_home.modules.values()
+        if module.device_type == DeviceType.NLG
+    )
+    body = [{"beg_time": 1800, "step_time": 3600, "value": [[100]]}]
+    with patch.object(
+        async_home.auth,
+        "async_post_api_request",
+        return_value=MockResponse({"body": body}, 200),
+    ):
+        await gateway.async_update_measures(start_time=0, end_time=3600)
+
+    for bad in ({}, {"body": [{"value": [[5]]}]}):
+        with (
+            patch.object(
+                async_home.auth,
+                "async_post_api_request",
+                return_value=MockResponse(bad, 200),
+            ),
+            pytest.raises(ApiError),
+        ):
+            await gateway.async_update_measures(start_time=3600, end_time=7200)
+
+        assert (gateway.start_time, gateway.end_time) == (0, 3600)
+        assert [item["Wh"] for item in gateway.historical_data] == [100]
+        assert gateway.sum_energy_elec == 100

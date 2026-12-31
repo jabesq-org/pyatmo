@@ -34,8 +34,12 @@ if TYPE_CHECKING:
 LOG: logging.Logger = logging.getLogger(__name__)
 
 
-class NLG(FirmwareMixin, OffloadMixin, WifiMixin, Module):
-    """Legrand gateway."""
+class NLG(FirmwareMixin, OffloadMixin, WifiMixin, EnergyHistoryMixin, Module):
+    """Legrand gateway.
+
+    On some installations Netatmo stores the energy of the whole home under the
+    gateway itself and returns no measures for the meter bridged to it.
+    """
 
 
 class NLT(BatteryMixin, RemoteControlMixin):

@@ -13,9 +13,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (NTDC), and request the `read_ntg`/`write_ntg` scopes (#698)
 - Legrand `NLIV` shutter switches are supported like `NLV` instead of being
   logged as unknown and dropped (#697).
+- Energy history for the Legrand gateway (`NLG`). Some installations record the
+  whole-home energy under the gateway, while the meter bridged to it returns no
+  measures.
+
+### Changed
+
+- Energy history requests for modules without a bridge, such as the `NLE`, now
+  send the module's own id as `device_id`; they sent none before.
 
 ### Fixed
 
+- Energy history: overlapping `async_update_measures` calls on one module now run
+  one after the other, and a failed call no longer changes `start_time` and
+  `end_time` while the earlier readings are kept.
 - Single-gang Legrand NLIS switches (no `#` suffix, but a `room_id`) are no longer hidden: their `device_category` is now only cleared for the synthetic parent of a multi-gang switch (#696).
 - A room's device types, features and climate type are recomputed on every
   topology update, so a module removed from a room or moved to another one no

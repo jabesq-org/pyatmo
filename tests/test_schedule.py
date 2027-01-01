@@ -8,6 +8,7 @@ import time_machine
 
 from pyatmo.enums import TemperatureControlMode
 from pyatmo.home import Home
+from pyatmo.schedule import Schedule
 
 # Selected (cooling) schedule of fixtures/homesdata.json, home in Europe/Berlin.
 # Monday: Night from 00:00, Comfort from 06:00, Eco from 07:00, Comfort from
@@ -302,13 +303,57 @@ async def test_get_scheduled_temperature_defaults_to_now(async_home):
     ],
 )
 async def test_get_scheduled_temperature_setpoint_kinds(async_auth, room, expected):
-    """Heating setpoints win, cooling ones are used otherwise, 0 is kept."""
+    """In a heating schedule, heating setpoints win and 0 is kept."""
     home = _home(
         async_auth,
         [{"zone_id": 0, "m_offset": 0}],
         zones=[{"id": 0, "name": "Comfort", "type": 0, "rooms": [room]}],
     )
     assert home.get_scheduled_temperature("1", MONDAY) == expected
+
+
+@pytest.mark.parametrize(
+    ("schedule_type", "setpoints", "expected"),
+    [
+        pytest.param("therm", (19, 26), 19, id="heating_both"),
+        pytest.param("cooling", (19, 26), 26, id="cooling_both"),
+        pytest.param("cooling", (19, 0), 0, id="cooling_zero_is_a_setpoint"),
+        # The cooling schedule of fixtures/homesdata.json only has heating ones.
+        pytest.param("cooling", (19, None), 19, id="cooling_heating_only"),
+        pytest.param("cooling", (None, 26), 26, id="cooling_cooling_only"),
+        pytest.param("auto", (19, 26), 19, id="auto_both"),
+    ],
+)
+async def test_zone_setpoint_follows_schedule_type(
+    async_auth, schedule_type, setpoints, expected
+):
+    """The schedule type picks the setpoint, also after a topology update."""
+    therm, cooling = setpoints
+    raw_data = {
+        "id": "sched",
+        "name": "Daily",
+        "type": schedule_type,
+        "timetable": [{"zone_id": 0, "m_offset": 0}],
+        "zones": [
+            {
+                "id": 0,
+                "name": "Comfort",
+                "type": 0,
+                "rooms": [
+                    {
+                        "id": "1",
+                        "therm_setpoint_temperature": therm,
+                        "cooling_setpoint_temperature": cooling,
+                    }
+                ],
+            }
+        ],
+    }
+    home = _home(async_auth, [])
+    schedule = Schedule(home, raw_data)
+    assert schedule.get_zone_at(0).get_room_setpoint("1") == expected
+    schedule.update_topology(raw_data)
+    assert schedule.get_zone_at(0).get_room_setpoint("1") == expected
 
 
 @pytest.mark.parametrize(

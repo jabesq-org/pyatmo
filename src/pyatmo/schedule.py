@@ -69,7 +69,7 @@ class Schedule(NetatmoBase):
         self.timetable_sunset = [
             TwilightEntry(home, r) for r in raw_data.get("timetable_sunset", [])
         ]
-        self.zones = [Zone(home, r) for r in raw_data.get("zones", [])]
+        self.zones = [Zone(home, r, self.type) for r in raw_data.get("zones", [])]
 
     def update_topology(self, raw_data: RawData) -> None:
         """Update the schedule topology."""
@@ -102,7 +102,7 @@ class Schedule(NetatmoBase):
             TwilightEntry(self.home, r) for r in raw_data.get("timetable_sunset", [])
         ]
 
-        self.zones = [Zone(self.home, r) for r in raw_data.get("zones", [])]
+        self.zones = [Zone(self.home, r, self.type) for r in raw_data.get("zones", [])]
 
     def get_zone(self, zone_id: int | str | None) -> Zone | None:
         """Return the zone with the given id, if any.
@@ -196,6 +196,7 @@ class Zone(NetatmoBase):
     """Class to represent a Netatmo schedule's zone."""
 
     type: int
+    schedule_type: ScheduleType
     rooms: list[Room]
     rooms_temp: dict[str, float]
 
@@ -206,10 +207,16 @@ class Zone(NetatmoBase):
     # event schedule zone module actions
     modules: list[ZoneModule]
 
-    def __init__(self, home: Home, raw_data: RawData) -> None:
+    def __init__(
+        self,
+        home: Home,
+        raw_data: RawData,
+        schedule_type: ScheduleType = ScheduleType.THERM,
+    ) -> None:
         """Initialize a Netatmo schedule's zone instance."""
         super().__init__(raw_data)
         self.home = home
+        self.schedule_type = schedule_type
         self.type = raw_data.get("type", 0)
         self.price_type = raw_data.get("price_type")
         self.price_value = raw_data.get("price_value")
@@ -233,6 +240,10 @@ class Zone(NetatmoBase):
     def get_room_setpoint(self, room_id: str) -> float | None:
         """Return the setpoint this zone sets for the given room, if any.
 
+        A room carrying both setpoints uses the cooling one in a cooling schedule
+        and the heating one otherwise. A single setpoint is used whatever the
+        schedule type, as cooling schedules may only carry the heating one.
+
         `rooms_temp` is only read for a room missing from `rooms`: a room listed
         there without a setpoint, such as one that is off, has none.
         """
@@ -242,6 +253,8 @@ class Zone(NetatmoBase):
         )
         if room is None:
             return self.rooms_temp.get(str(room_id))
-        if room.therm_setpoint_temperature is not None:
-            return room.therm_setpoint_temperature
-        return room.cooling_setpoint_temperature
+        heating = room.therm_setpoint_temperature
+        cooling = room.cooling_setpoint_temperature
+        if self.schedule_type == ScheduleType.COOLING:
+            return cooling if cooling is not None else heating
+        return heating if heating is not None else cooling

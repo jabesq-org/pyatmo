@@ -231,14 +231,17 @@ class Zone(NetatmoBase):
         }
 
     def get_room_setpoint(self, room_id: str) -> float | None:
-        """Return the setpoint this zone sets for the given room, if any."""
+        """Return the setpoint this zone sets for the given room, if any.
+
+        `rooms_temp` is only read for a room missing from `rooms`: a room listed
+        there without a setpoint, such as one that is off, has none.
+        """
         room = next(
             (room for room in self.rooms if str(room.entity_id) == str(room_id)),
             None,
         )
-        if room is not None:
-            if room.therm_setpoint_temperature is not None:
-                return room.therm_setpoint_temperature
-            if room.cooling_setpoint_temperature is not None:
-                return room.cooling_setpoint_temperature
-        return self.rooms_temp.get(str(room_id))
+        if room is None:
+            return self.rooms_temp.get(str(room_id))
+        if room.therm_setpoint_temperature is not None:
+            return room.therm_setpoint_temperature
+        return room.cooling_setpoint_temperature

@@ -427,7 +427,11 @@ class Home:
         return schedule.away_temp
 
     def get_local_timezone(self) -> tzinfo:
-        """Return the home time zone, falling back to UTC when unknown."""
+        """Return the home time zone, falling back to UTC when unknown.
+
+        The first use of a time zone reads its data from disk, which blocks the
+        event loop if called from there. Python caches it afterwards.
+        """
 
         if self.timezone:
             try:

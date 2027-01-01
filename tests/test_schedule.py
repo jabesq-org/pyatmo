@@ -333,6 +333,22 @@ async def test_get_scheduled_temperature_setpoint_kinds(async_auth, room, expect
             None,
             id="room_off",
         ),
+        pytest.param(
+            {
+                "rooms": [{"id": "1", "therm_setpoint_mode": "off"}],
+                "rooms_temp": [{"room_id": "1", "temp": 18.5}],
+            },
+            None,
+            id="room_off_with_leftover_temp",
+        ),
+        pytest.param(
+            {
+                "rooms": [{"id": "2", "therm_setpoint_temperature": 19}],
+                "rooms_temp": [{"room_id": "1", "temp": 18.5}],
+            },
+            18.5,
+            id="room_only_in_rooms_temp",
+        ),
         pytest.param({"rooms_temp": [{"temp": 18.5}]}, None, id="no_room_id"),
         pytest.param(
             {"rooms_temp": [{"room_id": 1, "temp": 18.5}]}, 18.5, id="numeric_room_id"

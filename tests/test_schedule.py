@@ -228,6 +228,38 @@ async def test_get_active_schedule_zone_malformed_timezone(async_auth, caplog):
     assert home.get_active_schedule_zone(MONDAY + timedelta(hours=8)).name == "Comfort"
 
 
+async def test_unknown_timezone_logged_once(async_auth, caplog):
+    """An unknown time zone is reported once per home and time zone."""
+    timetable = [{"zone_id": 1, "m_offset": 0}]
+    home = _home(async_auth, timetable, timezone_name="Mars/Olympus_Mons")
+    other_home = _home(async_auth, timetable, timezone_name="Mars/Olympus_Mons")
+
+    def warnings() -> int:
+        return caplog.text.count("Unknown time zone")
+
+    with caplog.at_level(logging.WARNING):
+        for _ in range(3):
+            assert home.get_active_schedule_zone(MONDAY).name == "Night"
+            assert home.get_scheduled_temperature("1", MONDAY) == 17
+        assert warnings() == 1
+
+        # Another unknown time zone on the same home is reported too.
+        home.timezone = "Mars/Gale"
+        home.get_local_timezone()
+        home.get_local_timezone()
+        assert warnings() == 2
+
+        # So is the same time zone on another home.
+        other_home.get_local_timezone()
+        assert warnings() == 3
+
+        # A malformed value need not be hashable.
+        home.timezone = ["Europe/Paris"]
+        assert home.get_local_timezone() is UTC
+        assert home.get_local_timezone() is UTC
+        assert warnings() == 4
+
+
 @pytest.mark.parametrize(
     ("at", "expected"),
     [

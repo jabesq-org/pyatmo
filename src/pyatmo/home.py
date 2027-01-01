@@ -104,6 +104,9 @@ class Home:
         # Room ids seen in /homestatus that the topology never declared. Tracked
         # so each one is reported once instead of on every poll; see Home.update.
         self._unknown_room_ids: set[str] = set()
+        # Time zones that could not be resolved. Tracked so each one is reported
+        # once instead of on every lookup; see Home.get_local_timezone.
+        self._unknown_timezones: set[str] = set()
 
         self.temperature_control_mode = get_temperature_control_mode(
             raw_data.get("temperature_control_mode"),
@@ -430,11 +433,15 @@ class Home:
             try:
                 return ZoneInfo(self.timezone)
             except (ZoneInfoNotFoundError, TypeError, ValueError):
-                LOG.warning(
-                    "Unknown time zone %s for home %s, using UTC",
-                    self.timezone,
-                    self.entity_id,
-                )
+                # As a string: a malformed value may not be hashable.
+                name = str(self.timezone)
+                if name not in self._unknown_timezones:
+                    self._unknown_timezones.add(name)
+                    LOG.warning(
+                        "Unknown time zone %s for home %s, using UTC",
+                        name,
+                        self.entity_id,
+                    )
         return UTC
 
     def get_active_schedule_zone(self, at: datetime | None = None) -> Zone | None:

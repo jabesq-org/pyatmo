@@ -41,6 +41,13 @@ async def test_legrand_remote_battery(
     assert "battery" in module.features
 
 
+async def test_legrand_nlt_device_category(async_home):
+    """The NLT wireless remote is categorized as a remote."""
+    module = async_home.modules["12:34:56:80:00:c3:69:3c"]
+    assert module.device_type == DeviceType.NLT
+    assert module.device_category == DeviceCategory.remote
+
+
 async def test_offload_meters(async_home):
     """offload_meters (smart-shedder ids) are parsed on offload modules."""
     module = async_home.modules["12:34:56:80:00:12:ac:f2"]

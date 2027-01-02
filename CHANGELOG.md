@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (NTDC), and request the `read_ntg`/`write_ntg` scopes (#698)
 - Legrand `NLIV` shutter switches are supported like `NLV` instead of being
   logged as unknown and dropped (#697).
+- Add `DeviceCategory.remote` and assign it to the Legrand NLT wireless remote,
+  whose `device_category` was `None` (#738).
 
 ### Fixed
 

@@ -153,6 +153,7 @@ class DeviceCategory(StrEnum):
     opening = "opening"
     fan = "fan"
     ev_charger = "ev_charger"
+    remote = "remote"
 
 
 DEVICE_CATEGORY_MAP: dict[DeviceType, DeviceCategory] = {
@@ -220,6 +221,7 @@ DEVICE_CATEGORY_MAP: dict[DeviceType, DeviceCategory] = {
     DeviceType.BNCS: DeviceCategory.switch,
     DeviceType.NLLF: DeviceCategory.fan,
     DeviceType.NLEVSE: DeviceCategory.ev_charger,
+    DeviceType.NLT: DeviceCategory.remote,
 }
 
 
